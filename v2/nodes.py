@@ -7,7 +7,7 @@ import logging
 from ..constants import (
     CHUNK_SECONDS_DEFAULT,
     CHUNK_SECONDS_MAX,
-    CHUNK_SECONDS_MIN,
+    LEGACY_CHUNK_SECONDS_MIN,
     CHUNK_SECONDS_STEP,
     CHUNK_SECONDS_TOOLTIP,
     DIAGNOSTICS_ACCEPTED_OPTIONS,
@@ -150,7 +150,7 @@ class H3ContinuumSamplerV2:
                     "FLOAT",
                     {
                         "default": CHUNK_SECONDS_DEFAULT,
-                        "min": CHUNK_SECONDS_MIN,
+                        "min": LEGACY_CHUNK_SECONDS_MIN,
                         "max": CHUNK_SECONDS_MAX,
                         "step": CHUNK_SECONDS_STEP,
                         "tooltip": CHUNK_SECONDS_TOOLTIP,
@@ -494,7 +494,7 @@ class H3ContinuumPromptPlanPreview:
                     "FLOAT",
                     {
                         "default": CHUNK_SECONDS_DEFAULT,
-                        "min": CHUNK_SECONDS_MIN,
+                        "min": LEGACY_CHUNK_SECONDS_MIN,
                         "max": CHUNK_SECONDS_MAX,
                         "step": CHUNK_SECONDS_STEP,
                         "tooltip": CHUNK_SECONDS_TOOLTIP,
@@ -756,7 +756,7 @@ class H3ContinuumSampler:
                     "FLOAT",
                     {
                         "default": CHUNK_SECONDS_DEFAULT,
-                        "min": CHUNK_SECONDS_MIN,
+                        "min": LEGACY_CHUNK_SECONDS_MIN,
                         "max": CHUNK_SECONDS_MAX,
                         "step": CHUNK_SECONDS_STEP,
                         "tooltip": CHUNK_SECONDS_TOOLTIP,

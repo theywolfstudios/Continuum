@@ -1,5 +1,27 @@
 # Public development log
 
+## 2026-11-28 — Chunks down to 1 second
+
+The 4 s floor was a schema limit, not a sampler one: the initial clip and
+each extension are planned on the H3 17k+5 grid from any positive length.
+What a short chunk does break is the next continuation: an extension keeps
+`largest_context_capacity` of its new frames as State (39, 22 or 5), and a
+fixed Continuity asks that State for its frames. A 1 s extension nets 17
+frames and keeps 5, so Balanced (22) and Strong (39) stop at the chunk after
+it, with the chunks before it already sampled. Replay the runtime's own frame
+plan (`temporal.continuation_shortfall`, integer grid math only) from the
+same cumulative targets the sequence uses, and refuse such a run before
+sampling, naming the chunk and a Continuity that fits. Over 1.0–4.0 s in
+0.1 s steps and 2–64 chunks, Fast always continues, Balanced from 1.5 s,
+Strong from 2.2 s except 2.4 s. Only runs with a chunk under 4 s are
+replayed, so every run that was valid before takes the old path. The public
+line's floor is the shared constant; the legacy V2/V3 schemas keep 4 s
+(`LEGACY_CHUNK_SECONDS_MIN`). Cover the schemas, plan and Chunk Timings
+bounds, the replay table, the refusal before sampling, 1 s runs on Fast and
+Auto, a short own length, and the replay against the sampling loop with
+stand-ins for Core across all three Continuities. CPU only; see
+PROJECT_STATE.md.
+
 ## 2026-11-28 — Chunk Timings: a length per chunk
 
 The sampling loop was already length-generic: each continuation requests the

@@ -16,7 +16,8 @@ from ..constants import (
     DIAGNOSTICS_FULL, DIAGNOSTICS_OFF, DIAGNOSTICS_OPTIONS, FPS,
     CONTINUUM_ACTUAL_PREFIX_STEPS, SEAM_CORRECTION_AUTO, SEAM_CORRECTION_OFF,
     SEAM_CORRECTION_OPTIONS, V2_CONTINUITY_AUTO, normalize_diagnostics_mode,
-    PROMPT_MODE_FIXED,
+    PROMPT_MODE_FIXED, CONTINUITY_FRAMES, CONTINUITY_OPTIONS, LEGACY_CHUNK_SECONDS_MIN,
+    normalize_continuity_mode,
 )
 from ..continuation import POLICY_REPLACE, prepare_conditioning
 from ..driving_audio import (
@@ -36,6 +37,7 @@ from ..model_patch import LayoutValidationProfiler, clone_model_for_chunk
 from ..state import assert_context_unchanged, context_fingerprint, make_plan, select_context
 from ..temporal import (
     align_frame_count_up,
+    continuation_shortfall,
     audio_latent_t,
     context_slots,
     largest_context_capacity,
@@ -79,6 +81,35 @@ def _record_context_diagnostics(*,tracker,reports,state,continuity,reused):
         reports.append(tracker.observe(video_context,source_chunk=int(state["clip_index"]),context_frames=context_frames,reused=bool(reused)))
     except Exception as exc:
         reports.append(f"context diagnostics source chunk {state.get('clip_index','?')}: unavailable ({exc})")
+
+def _short_chunk_continuity_error(*,continuity,chunks,chunk_seconds,chunk_durations=None,initial_state=None):
+    """Experimental short chunks: refuse, before anything samples, a run whose
+    fixed Continuity a chunk cannot carry.
+
+    Every extension keeps ``largest_context_capacity`` of its new frames as
+    the next State, and a fixed Continuity asks for its frames from that
+    State. Under ``LEGACY_CHUNK_SECONDS_MIN`` a chunk can net fewer frames
+    than Balanced (22) or Strong (39) carry, and the run would stop at the
+    chunk after it with the chunks before it already sampled. Runs whose
+    chunks are all at or above the legacy floor are never checked, so they
+    behave exactly as before; Auto picks from what the State retains, and a
+    run continuing an outside State starts from that State's own capacity.
+    """
+    chunks=int(chunks); base=float(chunk_seconds)
+    lengths=[float(value) for value in chunk_durations] if chunk_durations is not None else [base]*chunks
+    if initial_state is not None or chunks<2 or min(lengths)>=LEGACY_CHUNK_SECONDS_MIN: return None
+    mode=normalize_continuity_mode(continuity); context=CONTINUITY_FRAMES.get(mode)
+    if context is None: return None
+    if chunk_durations is None: targets=[int(round(count*base*FPS)) for count in range(1,chunks+1)]
+    else:
+        from ..v3.chunk_timings import frames_through
+        targets=[frames_through(count,chunk_seconds=base,durations=chunk_durations) for count in range(1,chunks+1)]
+    found=continuation_shortfall(targets,context)
+    if found is None: return None
+    chunk,retained=found; fits=[option for option in CONTINUITY_OPTIONS if CONTINUITY_FRAMES[option]<=retained]
+    return (f"chunk {chunk} cannot continue with Continuity {mode!r}: at {lengths[chunk-2]:g}s, chunk {chunk-1} "
+            f"retains {retained} frames and this Continuity carries {context}. Lengthen chunk {chunk-1} or choose "
+            f"{' or '.join(repr(option) for option in fits)} (short chunks under {LEGACY_CHUNK_SECONDS_MIN:g}s are Experimental)")
 
 def _check_decode_memory_budget(*,width,height,chunks,chunk_seconds,chunk_durations=None):
     target_frames=max(1,int(round(chunks*chunk_seconds*FPS))); max_chunk_frames=max(5,int(round(chunk_seconds*FPS))+39)
@@ -568,6 +599,8 @@ def _run_runtime_internal(*,model:Any,clip:Any,video_vae:Any,audio_vae:Any,sampl
             raise SequenceRuntimeError("Chunk Timings cannot be combined with the legacy Timeline Video input; use Timeline Video Frames with Follow Timeline")
         visible_target_frames=frames_through(chunks,chunk_seconds=chunk_seconds,durations=chunk_durations)
     validate_guide_visible_range(guide_source,target_frames=visible_target_frames)
+    short_chunk_error=_short_chunk_continuity_error(continuity=continuity,chunks=chunks,chunk_seconds=chunk_seconds,chunk_durations=chunk_durations,initial_state=initial_state)
+    if short_chunk_error is not None: raise SequenceRuntimeError(short_chunk_error)
     continuation_transport=str(continuation_transport)
     if continuation_transport not in CONTINUATION_TRANSPORTS:
         raise SequenceRuntimeError(

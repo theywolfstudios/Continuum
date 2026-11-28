@@ -9,7 +9,15 @@ FRAME_RESCALE = AUDIO_LATENT_FPS / FPS
 FRAME_PER_TOKEN = (1, 4, 4, 4, 4)
 
 CHUNK_SECONDS_DEFAULT = 5.0
-CHUNK_SECONDS_MIN = 4.0
+# Floor of the public Sampler line (Production V3.2.4 through V3.9), Chunk
+# Timings and prompt plans. Below LEGACY_CHUNK_SECONDS_MIN is Experimental: a
+# fixed Continuity needs every chunk to retain the frames it carries into the
+# next, which a short chunk may not, so the runtime refuses such a run before
+# sampling (temporal.continuation_shortfall). Fast always fits.
+CHUNK_SECONDS_MIN = 1.0
+# Legacy V2/V3 node schemas keep their own floor, as they keep 16 Chunks.
+# Every run at or above it behaves exactly as before the lower floor.
+LEGACY_CHUNK_SECONDS_MIN = 4.0
 CHUNK_SECONDS_MAX = 30.0
 CHUNK_SECONDS_STEP = 0.1
 # Upper bound of the public Chunks setting. The sequence runtime, Run Storage

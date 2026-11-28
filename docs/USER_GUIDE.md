@@ -101,7 +101,7 @@ Use **H3 Continuum LoRA Plan (Experimental)** to apply a model-only LoRA to some
 2. In `Chunk Lengths`, either list the seconds in chunk order, `5, 8, 6.5`, or write one line per change, such as `2: 8` or `4-6: 10`.
 3. Connect `chunk_timings` to the V3.9 Sampler's `Chunk Timings (Optional, Experimental)` input.
 
-Chunks you do not list keep the Sampler's `Seconds per Chunk`. Each value must be 4–30 seconds. The Sampler's Status lists every chunk's length and the total; its `Total Length` shows "From connected inputs" while the node is connected.
+Chunks you do not list keep the Sampler's `Seconds per Chunk`. Each value must be 1–30 seconds; under 4 seconds is Experimental (see *Choose a chunk duration*). The Sampler's Status lists every chunk's length and the total; its `Total Length` shows "From connected inputs" while the node is connected.
 
 | Situation | What happens |
 |---|---|
@@ -413,7 +413,8 @@ Size selection is built into the V3.8 Sampler. A separate megapixel, empty-laten
 - **5 seconds** is a valid H3 duration and the fastest practical choice for workflow checks, Review UI checks, and quick Takes.
 - **8–10 seconds** usually reduces the number of handoffs while keeping each Queue easier to review and rerun.
 - **15 seconds** is the [upstream MiniMax H3 native maximum per generation](https://github.com/MiniMax-AI/cli/blob/main/skill/h3-video/SKILL.md) and minimizes the number of boundaries, but it increases per-chunk time and memory. Longer is not automatically higher quality.
-- Continuum accepts 4–30 seconds for compatibility and experimentation. Values above 15 seconds are not the same as an upstream native-duration recommendation and can be expensive at high resolution.
+- Continuum accepts 1–30 seconds for compatibility and experimentation. Values above 15 seconds are not the same as an upstream native-duration recommendation and can be expensive at high resolution.
+- **Under 4 seconds is Experimental** (the V3.9 line from V3.2.4 up, and Chunk Timings; the legacy V2/V3 Samplers keep 4 seconds). A short chunk adds few new frames, and the next chunk can only carry as many frames as it kept: **Fast** continues from any length, **Balanced** from 1.5 seconds, **Strong** from 2.5 seconds (2.2 and 2.3 also work; 2.4 does not). The Sampler checks this before anything samples and names the chunk and a Continuity that fits. **Auto** always continues, choosing from what each chunk kept. A short last chunk continues nothing and needs no check. No short chunk has been generated on a GPU.
 
 For an audio-only listening diagnostic, use T2VA, `Size Source = Manual`, and a very small canvas such as 32×32, then play the saved video and ignore its picture. This is useful for hearing music or boundary continuity; it is not evidence of normal-resolution video quality.
 

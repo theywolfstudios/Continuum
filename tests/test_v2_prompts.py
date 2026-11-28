@@ -435,9 +435,11 @@ def test_prompt_preflight_reports_explicit_chunk_sources():
     assert "Chunk 2 source:" in report
 
 
-def test_native_h3_chunk_duration_rejects_sub_four_seconds():
+def test_chunk_duration_rejects_under_one_second():
+    """1 s is the public floor now (under 4 s Experimental, tests/test_short_chunks.py)."""
+    assert make_prompt_plan(mode=PROMPT_MODE_FIXED, script="x", chunks=1, chunk_seconds=1.0)["chunk_seconds"] == 1.0
     with pytest.raises(PromptPlanError):
-        make_prompt_plan(mode=PROMPT_MODE_FIXED, script="x", chunks=1, chunk_seconds=3.9)
+        make_prompt_plan(mode=PROMPT_MODE_FIXED, script="x", chunks=1, chunk_seconds=0.9)
 
 
 def test_chunk_duration_accepts_thirty_seconds_and_rejects_above_limit():
