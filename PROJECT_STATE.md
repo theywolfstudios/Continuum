@@ -1,5 +1,34 @@
 # Public source status
 
+## Chunks down to 1 second (Experimental) — source update
+
+`Seconds per Chunk` on the Sampler line from Production V3.2.4 through V3.9,
+Chunk Timings values and prompt plans accept 1–30 s; under 4 s is
+Experimental. The legacy V2/V3 Samplers and Prompt Plan Preview keep 4 s
+(`LEGACY_CHUNK_SECONDS_MIN`). A run with a chunk under 4 s and a fixed
+Continuity is replayed on the H3 frame grid before sampling
+(`temporal.continuation_shortfall`), and refused, naming the chunk and a
+Continuity that fits, when a chunk would keep fewer State frames than the
+next one carries: Fast continues from any length, Balanced from 1.5 s,
+Strong from 2.5 s. Auto, a run continuing an outside State and runs whose
+chunks are all 4 s or longer are not replayed and take the old path.
+Sampling v6 / Graph v4, stored formats, node IDs, socket/widget order and
+official workflow bytes are unchanged. CPU without ComfyUI Core installed:
+2,157 passed, 384 skipped (Core-dependent). An earlier run of the same tree
+had one failure in the intermittent
+test_concurrent_hits_do_not_share_returned_tensor_or_corrupt_cache; run alone
+eight times it failed 3 times on this change and 2 times on the unchanged
+tree. compileall passed. The change adds 10 Python tests,
+including the replay checked against the sampling loop with stand-ins for
+Core across all three Continuities; four existing tests that used 2–3.9 s
+as out-of-range values now use values under 1 s, and the shared schema test
+expects 1 s on the public line and 4 s on the legacy one. All hashes in both
+manifests verified. Not run: tools/verify_runtime.py (needs a ComfyUI
+root), Core-dependent tests, live loading, browser display of the widget's
+new minimum, and any GPU generation with a chunk under 4 s. Japanese
+documents are not updated. Package version remains 3.10.3; no Release or
+Registry submission accompanies this update.
+
 ## Chunk Timings (Experimental) — source update
 
 Add the H3 Continuum Chunk Timings helper and an optional `chunk_timings`

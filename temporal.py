@@ -126,6 +126,26 @@ def largest_context_capacity(frame_count:int)->int:
         if available>=capacity: return capacity
     raise ValueError(f"at least 5 retained frames are required for a continuation state; got {available}")
 
+def continuation_shortfall(cumulative_targets, context_frames:int)->tuple[int,int]|None:
+    """Where a fixed Continuity cannot continue a run, before anything samples.
+
+    ``cumulative_targets[k]`` is the visible frames chunks 1..k+1 aim at
+    together, as the sequence runtime computes them. This replays the
+    runtime's own frame plan (an initial clip, then extensions that each keep
+    ``largest_context_capacity`` of their new frames as the next State) and
+    returns ``(chunk, retained)`` for the first 1-based chunk whose previous
+    State retains fewer than ``context_frames`` frames, or None when every
+    chunk can start. Pure integer grid math: no model, no tensors.
+    """
+    targets=[int(value) for value in cumulative_targets]; context=int(context_frames)
+    if not targets: return None
+    first=align_frame_count_up(targets[0]); retained=first; capacity=largest_context_capacity(first)
+    for index in range(1,len(targets)):
+        if context>capacity: return index+1,capacity
+        shape=make_extension_shape(context,max(1,targets[index]-retained)/FPS)
+        retained+=shape.net_new_frames; capacity=largest_context_capacity(shape.net_new_frames)
+    return None
+
 def run_temporal_self_test()->None:
     expected={5:(2,(0,1)),22:(7,(0,1,5,9,13,17,18)),39:(12,(0,1,5,9,13,17,18,22,26,30,34,35))}
     for frames,(slots,offsets) in expected.items():

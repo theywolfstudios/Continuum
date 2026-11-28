@@ -11,7 +11,7 @@ Chunk Timings give selected chunks of the V3.9 Sampler their own length. This do
 - A list, `5, 8, 6.5`: chunk 1 gets the first value, chunk 2 the second, and so on.
 - Lines, `2: 8` or `4-6 = 10`: each sets only the chunks it names. Selections use the Reference Images grammar (`all`, or numbers and inclusive ranges such as `1,3-5`, within 1–64). Where two lines name the same chunk, the later line wins.
 
-Lines and list items may also be separated by `;`. A value may end in `s`, `sec` or `seconds`. Each value must lie within the Sampler's Chunk Seconds range, 4–30 s. Invalid text stops the helper node with a message naming the line or chunk.
+Lines and list items may also be separated by `;`. A value may end in `s`, `sec` or `seconds`. Each value must lie within the Sampler's Chunk Seconds range, 1–30 s (under 4 s Experimental: a fixed Continuity a short chunk cannot carry is refused before sampling, as in the user guide). Invalid text stops the helper node with a message naming the line or chunk.
 
 ## Resolution
 

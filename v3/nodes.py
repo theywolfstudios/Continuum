@@ -10,6 +10,7 @@ from ..constants import (
     CHUNK_SECONDS_MIN,
     CHUNK_SECONDS_STEP,
     CHUNK_SECONDS_TOOLTIP,
+    LEGACY_CHUNK_SECONDS_MIN,
     DIAGNOSTICS_FULL,
     MAX_CHUNKS,
 )
@@ -462,7 +463,7 @@ class H3ContinuumSamplerV3:
                     "FLOAT",
                     {
                         "default": CHUNK_SECONDS_DEFAULT,
-                        "min": CHUNK_SECONDS_MIN,
+                        "min": LEGACY_CHUNK_SECONDS_MIN,
                         "max": CHUNK_SECONDS_MAX,
                         "step": CHUNK_SECONDS_STEP,
                         "tooltip": CHUNK_SECONDS_TOOLTIP,

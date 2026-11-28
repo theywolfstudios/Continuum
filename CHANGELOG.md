@@ -1,5 +1,23 @@
 # Changelog
 
+## Unreleased — Chunks down to 1 second (Experimental)
+
+- `Seconds per Chunk` on the V3.9 Sampler line (Production V3.2.4 through
+  V3.9), Chunk Timings values and prompt plans now accept **1–30 s**; under
+  4 s is Experimental. The legacy V2/V3 Samplers and Prompt Plan Preview keep
+  their 4 s floor, as they keep 16 Chunks.
+- A continuation can only carry as many frames as the chunk before it kept,
+  and a short chunk keeps few: Fast continues from any length, Balanced from
+  1.5 s, Strong from 2.5 s. A run with a fixed Continuity that a chunk under
+  4 s cannot carry now stops **before anything samples**, naming the chunk
+  and a Continuity that fits, instead of at that chunk with the chunks before
+  it already sampled. Auto and a short last chunk need no check.
+- Runs whose chunks are all 4 s or longer take no new path. Sampling
+  Contract v6, Graph Contract v4, Run Storage and State/Session formats,
+  node IDs, socket/widget order and the shipped workflow files are
+  unchanged. Package version remains 3.10.3.
+- Checked on CPU only. No chunk under 4 s has been generated on a GPU.
+
 ## Unreleased — Per-chunk lengths: Chunk Timings (Experimental)
 
 - Add **H3 Continuum Chunk Timings (Experimental)**: one text field that

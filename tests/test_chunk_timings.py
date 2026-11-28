@@ -91,8 +91,8 @@ def test_nothing_that_differs_from_chunk_seconds_resolves_to_none():
 
 
 @pytest.mark.parametrize(("text", "message"), [
-    ("5, 3", "outside 4-30s"),
-    ("2: 31", "outside 4-30s"),
+    ("5, 0.5", "outside 1-30s"),
+    ("2: 31", "outside 1-30s"),
     ("5, x", "not a number"),
     ("5,,8", "empty item"),
     ("5 8", "not a number"),
@@ -154,7 +154,7 @@ def test_a_plan_carries_and_reports_its_timings():
     assert "Chunk timings (Experimental): 1: 5s, 2: 8s, 3: 5s; total 18s." in report
 
 
-@pytest.mark.parametrize("durations", [[5.0, 8.0], [5.0, 5.0, 5.0], [5.0, 2.0, 5.0], "5,8,5"])
+@pytest.mark.parametrize("durations", [[5.0, 8.0], [5.0, 5.0, 5.0], [5.0, 0.5, 5.0], "5,8,5"])
 def test_a_plan_with_malformed_timings_is_rejected(durations):
     plan = make_prompt_plan(mode=PROMPT_MODE_FIXED, script="shot", chunks=3, chunk_seconds=5.0)
     plan["chunk_durations"] = durations
@@ -269,7 +269,7 @@ def test_only_chunks_with_a_different_length_change_their_contract_hash():
 
 def test_invalid_timings_cannot_enter_a_sampling_contract():
     with pytest.raises(RunStorageError, match="Chunk Timings contract is invalid"):
-        _contract((5.0, 5.0, 2.0, 5.0))
+        _contract((5.0, 5.0, 0.5, 5.0))
     with pytest.raises(RunStorageError, match="Chunk Timings contract is invalid"):
         _contract((5.0, 8.0))
 
