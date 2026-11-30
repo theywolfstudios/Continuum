@@ -1,5 +1,43 @@
 # Public development log
 
+## 2026-11-30 — Tail Drop and Sound Release
+
+H3 Motion Context 0.8.0 added two things the Masked AV route here did not
+have, both from Roycho's Geiru Context: treat the previous clip as ending 17
+frames early, because H3's last frames come out degraded and a hold of them
+carries the damage forward; and hold the previous clip's sound to its real
+end, past the cut, releasing the last held steps gradually. The hold itself
+was already the same construct on both sides (a prefix copied into the
+target, noise mask 0, picture and sound), so only the cut and the sound
+needed porting. `v3/tail_drop.py` carries Motion Context's `_drop_tail` and
+the sound half of its `_masked` with their index arithmetic unchanged.
+
+Where the cut happens is the design choice. Motion Context cuts after
+decode, in its Trim node. Here every plan, the State, the assembly and the
+exact total are checked against each chunk's frame count, and a tail trim
+would have meant a new field in stored plans. Instead a continued chunk is
+sampled 17 frames longer than its plan and cut as it is accepted: the
+accepted latent is exactly the planned length, so the State (which already
+keeps up to 39 frames), Finalize, Run Storage and the short-chunk check see
+the run they always saw. The cut sound travels to the next chunk in memory
+only, never in a State or Session. The consequence is stated in the guide: a
+chunk reused from a saved Run has no carried sound, so the first chunk
+generated after it holds to the join, as without Tail Drop.
+
+`restore_held_sound` is an addition, not part of the port: it reapplies the
+fully held sound after sampling, the way `restore_masked_av_prefix`
+reapplies the prefix, and leaves the released steps as sampled. The guards
+Motion Context applies while sampling (the hold must be under half the
+chunk) are replayed on the frame grid before the first chunk samples
+(`tail_drop_plan_error`). Driving Audio, Timeline Video, Still Image Guide
+and Second Pass are refused with it: each is placed against a chunk's
+sampled frames.
+
+Run: CPU, without ComfyUI Core, `python -m pytest -q -p no:cacheprovider` on
+macOS. Not run: tools/validate.ps1 (no PowerShell here), live loading in
+ComfyUI, the node in a browser, and any GPU generation. Whether the cut
+reduces drift on real renders is unmeasured.
+
 ## 2026-11-28 — Chunks down to 1 second
 
 The 4 s floor was a schema limit, not a sampler one: the initial clip and

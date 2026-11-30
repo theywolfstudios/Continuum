@@ -30,6 +30,7 @@ PUBLIC_DISPLAY_NAMES = {
     "H3DecodeCacheHelper": "Decode Cache Helper",
     "H3ContinuumLoraPlan": "H3 Continuum LoRA Plan (Experimental)",
     "H3ContinuumChunkTimings": "H3 Continuum Chunk Timings (Experimental)",
+    "H3ContinuumTailDrop": "H3 Continuum Tail Drop (Experimental)",
 }
 
 

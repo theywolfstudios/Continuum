@@ -1,5 +1,35 @@
 # Changelog
 
+## Unreleased — Tail Drop and Sound Release (Experimental)
+
+- New node **H3 Continuum Tail Drop (Experimental)** and a V3.9 Sampler input
+  `Tail Drop (Optional, Experimental)`, appended after `Chunk Timings`. H3's
+  last frames of a chunk come out slightly degraded, and a continuation that
+  holds them carries that into the next chunk. With `Drop Tail` on, every
+  chunk that another chunk continues is sampled 17 frames (one latent cycle)
+  longer than it keeps, those frames are cut when the chunk is accepted, and
+  the next chunk holds the 22 frames before them.
+- The sound is held from the first held frame to the cut chunk's real end,
+  so it runs on unbroken while the new picture starts. `Sound Release` (0–64
+  audio steps, default 12) lets the last held steps go gradually and never
+  reaches back past the join.
+- Kept chunk lengths, the assembly plan and the exact total are the same as
+  without it; each continued chunk costs 17 more sampled frames. It needs
+  the Masked AV route (Balanced, Standard, Audio Continuity on), and every
+  chunk after the first must be long enough to hold the carried sound
+  (roughly 2 s, 2.5 s for the last). A run that cannot carry it, or that
+  also connects Driving Audio, Timeline Video, Still Image Guide or Second
+  Pass, stops **before anything samples** and says why.
+- Ported from H3 Motion Context 0.8.0 (GPL-3.0); the method is Roycho's
+  Geiru Context, from seitanism's MultiRef. See THIRD_PARTY_NOTICES.md.
+- Disconnected or switched off, a run is unchanged. Sampling Contract v6,
+  Graph Contract v4, Run Storage and State/Session formats, existing node
+  IDs, socket/widget order and the shipped workflow files are unchanged; a
+  run with it on gets its own Run identity. Public registration is now
+  fifteen nodes. Package version remains 3.10.3.
+- Checked on CPU only. Nothing has been generated with it on a GPU, and the
+  node has not been opened in a browser.
+
 ## Unreleased — Chunks down to 1 second (Experimental)
 
 - `Seconds per Chunk` on the V3.9 Sampler line (Production V3.2.4 through

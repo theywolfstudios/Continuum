@@ -1,5 +1,23 @@
 # Public source status
 
+## Tail Drop and Sound Release (Experimental) — source update
+
+H3 Continuum Tail Drop (Experimental) feeds the V3.9 Sampler's
+`Tail Drop (Optional, Experimental)` input, appended after Chunk Timings.
+On, each chunk that another chunk continues is sampled 17 frames longer
+than it keeps and cut as it is accepted, the next chunk holds the 22 frames
+before the cut, and the cut chunk's sound is held to its real end and
+released over `Sound Release` audio steps (`v3/tail_drop.py`, ported from
+H3 Motion Context 0.8.0, GPL-3.0; see THIRD_PARTY_NOTICES.md). Kept lengths,
+plans, State and Session formats and the exact total are those of the run
+without it; a run with it on has its own Run identity. It rides only on the
+Masked AV route, is refused with Driving Audio, Timeline Video, Still Image
+Guide or Second Pass, and a chunk too short to hold the carried sound is
+named before sampling. Disconnected or off, nothing changes. Public
+registration is fifteen nodes. CPU without ComfyUI Core: 2,193 passed,
+384 skipped (Core-dependent).
+Not run: tools/validate.ps1, live loading, a browser, any GPU generation.
+
 ## Chunks down to 1 second (Experimental) — source update
 
 `Seconds per Chunk` on the Sampler line from Production V3.2.4 through V3.9,

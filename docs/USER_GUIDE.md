@@ -118,6 +118,33 @@ Chunks you do not list keep the Sampler's `Seconds per Chunk`. Each value must b
 
 **Limits.** The legacy Timeline Video (VIDEO) input cannot be combined with it; Timeline Video Frames with Follow Timeline can. Second Pass refines the chunks that were generated and has no length setting of its own. The V3.8 Sampler does not have this input. Details: [Chunk Timings contract](CHUNK_TIMINGS_CONTRACT_V1.md).
 
+## Continue from before the last frames — Tail Drop (Experimental)
+
+**Status:** new on main and not GPU-tested. The frame and sound arithmetic and the Sampler's runtime path are covered by CPU tests; the node has not been checked in a browser, and no video has been generated with it. Try it on a new Run before relying on it.
+
+H3's last frames of a chunk come out slightly degraded. A continuation that holds those frames carries the damage into the next chunk, where it can show as the background drifting after the join. **H3 Continuum Tail Drop (Experimental)** continues from just before them instead.
+
+1. Add the node (`MiniMax H3/Continuum/Input`).
+2. Turn `Drop Tail` on.
+3. Connect `tail_drop` to the V3.9 Sampler's `Tail Drop (Optional, Experimental)` input.
+
+Every chunk that another chunk continues is then sampled 17 frames longer than it keeps. Those 17 frames are cut when the chunk is accepted, and the next chunk holds the 22 frames before them. The last chunk is kept whole. **Chunk lengths and the total do not change**; the cost is 17 more sampled frames for each chunk except the last.
+
+The sound is not cut short with the picture. The next chunk holds the previous chunk's sound all the way to its real end, so it runs on unbroken while the new picture starts. `Sound Release` sets how gently that held sound hands over to the new sound, in audio steps (40 a second): 12 is the default, 0 switches at once. It stops pops on noisy sound such as water or wind, and it never reaches back past the join.
+
+| Situation | What happens |
+|---|---|
+| `Drop Tail` is off, or the node is disconnected | The run is exactly the run without it. |
+| Continuity is not `Balanced — 22 frames`, the backend is not `Standard`, or `Audio Continuity` is off | The Sampler stops before sampling and says so. Tail Drop rides on the Masked AV route only. |
+| A chunk after the first is too short to hold the carried sound (roughly under 2 seconds, 2.5 for the last chunk) | The Sampler stops before sampling and names the chunk and a length that fits. |
+| First and Last Image are both connected on 5-second chunks | The merged last pair holds the carried sound like any other chunk. |
+| Driving Audio, Timeline Video, Still Image Guide or Second Pass is connected | The Sampler stops before sampling and names it. |
+| A continued chunk's sound runs about 0.7 seconds into the next chunk | That is the sound of the cut frames, held. The next chunk's picture there is generated to it, and the next chunk's own speech starts after it, so leave that long before its first line. |
+
+**Saved runs.** A run with Tail Drop on has its own Run identity, so it never reuses chunks made without it, and changing `Sound Release` starts a new Run. The cut sound is carried to the next chunk in memory only. When a chunk is reused from a saved Run, the first chunk generated after it has no carried sound and holds to the join, as without Tail Drop.
+
+**Credit.** The method is Roycho's (Geiru Context Suite), from seitanism's MultiRef. The code is ported from [H3 Motion Context](https://github.com/NikoDemon80/ComfyUI-H3-Motion-Context) 0.8.0, which is GPL-3.0; see [third-party notices](../THIRD_PARTY_NOTICES.md).
+
 ## Out of memory in a later chunk while memory is free
 
 **Status:** new on main and not GPU-tested. The cause was read from ComfyUI Core source. The reported stop has not been reproduced, and whether this change removes it has not been measured.
