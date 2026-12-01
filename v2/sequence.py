@@ -609,7 +609,7 @@ def _run_runtime_internal(*,model:Any,clip:Any,video_vae:Any,audio_vae:Any,sampl
     from ..v3.tail_drop import TAIL_DROP_CONTEXT_FRAMES, TAIL_DROP_FRAMES, active_tail_drop, tail_drop_identity, tail_drop_plan_error, tail_drop_refusal
     tail_drop=active_tail_drop() if int(chunks)>1 else None
     if tail_drop is not None:
-        tail_drop_error=tail_drop_refusal(masked_av=continuation_transport==MASKED_AV_PREFIX_22_V1,driving_audio=driving_audio_source is not None,timeline_video=timeline_video_source is not None,still_image_guide=guide_source is not None,second_pass=bool(capture_refine_context))
+        tail_drop_error=tail_drop_refusal(masked_av=continuation_transport==MASKED_AV_PREFIX_22_V1,driving_audio=driving_audio_source is not None,timeline_video=timeline_video_source is not None,still_image_guide=guide_source is not None)
         if tail_drop_error is None and initial_state is None:
             tail_drop_targets=[int(round(count*float(chunk_seconds)*FPS)) for count in range(1,int(chunks)+1)] if chunk_durations is None else [frames_through(count,chunk_seconds=chunk_seconds,durations=chunk_durations) for count in range(1,int(chunks)+1)]
             tail_drop_error=tail_drop_plan_error(tail_drop_targets)
@@ -1251,14 +1251,21 @@ def _run_runtime_internal(*,model:Any,clip:Any,video_vae:Any,audio_vae:Any,sampl
         if bool(capture_refine_context):
             from ..state import extract_av_streams
             source_video,_=extract_av_streams(latent)
+            refine_conditioning=conditioning; refine_shape=tuple(int(value) for value in source_video.shape)
+            if drop_extra:
+                # Tail Drop: this capture is always on, whether or not a Second Pass is
+                # connected, and a Second Pass refines the frames a chunk keeps. Record
+                # the chunk as it is accepted: the capture of the run without Tail Drop.
+                refine_conditioning=attach_keyframes(chunk_cache[conditioning_key],frame_count=int(chunk_plan["total_frames"]),first_latent=chunk_assets.first_latent if previous_state is None else None,last_latent=None)
+                refine_shape=(*refine_shape[:2],video_latent_t(int(chunk_plan["total_frames"])),*refine_shape[3:])
             refine_groups.append(make_refine_group(
-                conditioning=conditioning,
+                conditioning=refine_conditioning,
                 group_id=len(refine_groups),
                 logical_chunks=(sequence_index+1,),
                 physical_frames=int(chunk_plan["total_frames"]),
                 prompt_policy="single",
                 physical_prompt=prompt,
-                source_video_shape=tuple(int(value) for value in source_video.shape),
+                source_video_shape=refine_shape,
                 physical_clip_index=int(clip_index),
                 context_frames=int(context_frames),
                 first_image=assets.first_image,

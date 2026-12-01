@@ -175,9 +175,14 @@ def tail_drop_refusal(
     driving_audio: bool,
     timeline_video: bool,
     still_image_guide: bool,
-    second_pass: bool,
 ) -> str | None:
-    """Why this run cannot use Tail Drop, or None. Checked before sampling."""
+    """Why this run cannot use Tail Drop, or None. Checked before sampling.
+
+    A Second Pass is not in the list, and cannot be: the Sampler captures its
+    refine context on every run, connected or not, so the Sampler never knows
+    whether one follows. It does not need to. A Second Pass refines the frames
+    a chunk keeps, and the runtime captures a cut chunk as it is kept.
+    """
 
     if not masked_av:
         return (
@@ -191,7 +196,6 @@ def tail_drop_refusal(
             ("Driving Audio", driving_audio),
             ("Timeline Video", timeline_video),
             ("Still Image Guide", still_image_guide),
-            ("Second Pass", second_pass),
         )
         if connected
     ]
