@@ -606,6 +606,14 @@ def _run_runtime_internal(*,model:Any,clip:Any,video_vae:Any,audio_vae:Any,sampl
         raise SequenceRuntimeError(
             f"unknown private continuation transport: {continuation_transport!r}"
         )
+    from ..v3.tail_drop import TAIL_DROP_CONTEXT_FRAMES, TAIL_DROP_FRAMES, active_tail_drop, tail_drop_identity, tail_drop_plan_error, tail_drop_refusal
+    tail_drop=active_tail_drop() if int(chunks)>1 else None
+    if tail_drop is not None:
+        tail_drop_error=tail_drop_refusal(masked_av=continuation_transport==MASKED_AV_PREFIX_22_V1,driving_audio=driving_audio_source is not None,timeline_video=timeline_video_source is not None,still_image_guide=guide_source is not None,second_pass=bool(capture_refine_context))
+        if tail_drop_error is None and initial_state is None:
+            tail_drop_targets=[int(round(count*float(chunk_seconds)*FPS)) for count in range(1,int(chunks)+1)] if chunk_durations is None else [frames_through(count,chunk_seconds=chunk_seconds,durations=chunk_durations) for count in range(1,int(chunks)+1)]
+            tail_drop_error=tail_drop_plan_error(tail_drop_targets)
+        if tail_drop_error is not None: raise SequenceRuntimeError(tail_drop_error)
     # Legacy workflow input only. Runtime compatibility is advisory in V3.4.
     strict_compatibility=False
     if width<=0 or height<=0 or width%32 or height%32: raise SequenceRuntimeError("width and height must be positive multiples of 32")
@@ -700,6 +708,7 @@ def _run_runtime_internal(*,model:Any,clip:Any,video_vae:Any,audio_vae:Any,sampl
     if multi_chunk_flf:
         sequence_identity_hash=_flf_contract_identity(sequence_identity_hash)
     sequence_identity_hash=_continuation_transport_identity(sequence_identity_hash,continuation_transport)
+    sequence_identity_hash=tail_drop_identity(sequence_identity_hash,tail_drop)
     current_model_fingerprint=model_fingerprint(model,extra_wrapper_keys=("h3_continuum_join.apply_model.v1",))
     if storage_controller is not None:
         runtime_coordinator.assert_storage_session_compatible()
@@ -1061,11 +1070,13 @@ def _run_runtime_internal(*,model:Any,clip:Any,video_vae:Any,audio_vae:Any,sampl
     new_physical_groups=0
     if memory_collector is not None:
         capture_memory(memory_collector, "finish_phase", phase="preparation")
+    tail_drop_carry=None
     for sequence_index in normal_indices:
         reusing_group=sequence_index<reused_count
         if memory_collector is not None:
             capture_memory(memory_collector, "start_phase", phase="group_prepare", physical_group=sequence_index+1, logical_chunks=(sequence_index+1,))
         prompt=prompts[sequence_index]; prompt_hash_value=prompt_hashes[sequence_index]; is_final=sequence_index==chunks-1; effective_reroll_nonce=int(reroll_nonce) if int(reroll_from_chunk)>0 and sequence_index+1>=int(reroll_from_chunk) else 0; seed=derive_chunk_seed(base_seed,sequence_index,effective_reroll_nonce); motion_score=0.0; video_context=None; audio_context=None; context_before=None; context_interop_emitted=False
+        drop_extra=TAIL_DROP_FRAMES if tail_drop is not None and not is_final else 0; tail_drop_held=None
         follow_slice_contract = None
         timeline_video_assets=reference_video_assets
         chunk_cache=cache
@@ -1117,16 +1128,16 @@ def _run_runtime_internal(*,model:Any,clip:Any,video_vae:Any,audio_vae:Any,sampl
         if previous_state is None:
             include_chunk_last=bool(last_frame is not None and is_final)
             conditioning_key=_conditioning_cache_key(prompt,include_last=include_chunk_last,reference_assets=reference_assets)
-            total_frames=initial_frame_count if chunk_durations is None else align_frame_count_up(int(round(chunk_durations[sequence_index]*FPS))); latent=empty_h3_latent(width,height,total_frames)
+            total_frames=initial_frame_count if chunk_durations is None else align_frame_count_up(int(round(chunk_durations[sequence_index]*FPS))); latent=empty_h3_latent(width,height,total_frames+drop_extra)
             if following_video:
                 chunk_cache, follow_slice_contract = follow_group_cache(
                     prompt, include_chunk_last, retained_frames, total_frames,
                     physical_group=sequence_index+1,
                 )
-            conditioning=attach_keyframes(chunk_cache[conditioning_key],frame_count=total_frames,first_latent=chunk_assets.first_latent,last_latent=chunk_assets.last_latent if include_chunk_last else None); clip_index=1; context_frames=0
+            conditioning=attach_keyframes(chunk_cache[conditioning_key],frame_count=total_frames+drop_extra,first_latent=chunk_assets.first_latent,last_latent=chunk_assets.last_latent if include_chunk_last else None); clip_index=1; context_frames=0
             chunk_plan=make_plan(continuation=False,clip_index=clip_index,total_frames=total_frames,trim_frames=0,width=width,height=height,context_frames=5,state_capacity_frames=largest_context_capacity(total_frames),requested_extend_seconds=chunk_seconds if chunk_durations is None else chunk_seconds_at(sequence_index,chunk_seconds=chunk_seconds,durations=chunk_durations),debug=debug); reason="initial clip"
         else:
-            context_frames,motion_score,reason=choose_context_frames(continuity,previous_state); desired_cumulative=int(round((sequence_index+1)*chunk_seconds*FPS)) if chunk_durations is None else frames_through(sequence_index+1,chunk_seconds=chunk_seconds,durations=chunk_durations); requested_new_frames=max(1,desired_cumulative-retained_frames); shape=make_extension_shape(context_frames,requested_new_frames/FPS); latent=empty_h3_latent(width,height,shape.total_frames)
+            context_frames,motion_score,reason=choose_context_frames(continuity,previous_state); desired_cumulative=int(round((sequence_index+1)*chunk_seconds*FPS)) if chunk_durations is None else frames_through(sequence_index+1,chunk_seconds=chunk_seconds,durations=chunk_durations); requested_new_frames=max(1,desired_cumulative-retained_frames); shape=make_extension_shape(context_frames,requested_new_frames/FPS); latent=empty_h3_latent(width,height,shape.total_frames+drop_extra)
             include_chunk_last=bool(last_frame is not None and is_final)
             conditioning_key=_conditioning_cache_key(prompt,include_last=include_chunk_last,reference_assets=reference_assets)
             if following_video:
@@ -1135,7 +1146,7 @@ def _run_runtime_internal(*,model:Any,clip:Any,video_vae:Any,audio_vae:Any,sampl
                     physical_group=sequence_index+1,
                 )
             continuation_first_latent=None if continuation_transport in (MASKED_VIDEO_PREFIX_V1,MASKED_AV_PREFIX_22_V1,MASKED_AV_PREFIX_39_V1) else chunk_assets.first_latent
-            base_conditioning=attach_keyframes(chunk_cache[conditioning_key],frame_count=shape.total_frames,first_latent=continuation_first_latent,last_latent=chunk_assets.last_latent if include_chunk_last else None)
+            base_conditioning=attach_keyframes(chunk_cache[conditioning_key],frame_count=shape.total_frames+drop_extra,first_latent=continuation_first_latent,last_latent=chunk_assets.last_latent if include_chunk_last else None)
             if continuation_transport in (MASKED_VIDEO_PREFIX_V1,MASKED_AV_PREFIX_22_V1,MASKED_AV_PREFIX_39_V1):
                 preserve_audio=continuation_transport in (MASKED_AV_PREFIX_22_V1,MASKED_AV_PREFIX_39_V1)
                 required_context=(22 if continuation_transport == MASKED_AV_PREFIX_22_V1 else 39)
@@ -1166,6 +1177,10 @@ def _run_runtime_internal(*,model:Any,clip:Any,video_vae:Any,audio_vae:Any,sampl
                         context_frames,
                     )
                     reason=f"{reason}; masked video target prefix"
+                if tail_drop_carry is not None and preserve_audio:
+                    from ..v3.tail_drop import hold_sound_through
+                    latent,tail_drop_held=hold_sound_through(latent,tail_drop_carry,context_frames=context_frames,sound_release=tail_drop.sound_release)
+                    reason=f"{reason}; {tail_drop_held.report}"
                 if _diagnostic_continuation_policy is not None:
                     latent=_diagnostic_continuation_policy.prepare_masked_latent(
                         latent=latent,
@@ -1269,6 +1284,7 @@ def _run_runtime_internal(*,model:Any,clip:Any,video_vae:Any,audio_vae:Any,sampl
             capture_memory(memory_collector, "finish_phase", phase="refine_context", physical_group=sequence_index+1, logical_chunks=(sequence_index+1,))
         if reusing_group:
             previous_state=entry_to_state(entries[sequence_index])
+            tail_drop_carry=None
             retained_frames+=int(entries[sequence_index]["plan"]["net_frames"])
             del latent,conditioning,chunk_cache
             if timeline_video_source is not None:
@@ -1310,6 +1326,9 @@ def _run_runtime_internal(*,model:Any,clip:Any,video_vae:Any,audio_vae:Any,sampl
             else:
                 from ..v3.masked_continuation import restore_masked_video_prefix
                 sampled=restore_masked_video_prefix(sampled,latent,context_frames)
+        if tail_drop_held is not None:
+            from ..v3.tail_drop import restore_held_sound
+            sampled=restore_held_sound(sampled,latent,tail_drop_held)
         if _diagnostic_continuation_policy is not None:
             _diagnostic_continuation_policy.after_sampling(
                 token=diagnostic_sample_token,
@@ -1335,6 +1354,11 @@ def _run_runtime_internal(*,model:Any,clip:Any,video_vae:Any,audio_vae:Any,sampl
         if memory_collector is not None:
             capture_memory(memory_collector, "start_phase", phase="cpu_commit_validation", physical_group=sequence_index+1, logical_chunks=(sequence_index+1,))
         if context_before is not None and video_context is not None: assert_context_unchanged(video_context,audio_context,context_before)
+        tail_drop_carry=None
+        if drop_extra:
+            from ..v3.tail_drop import cut_tail
+            sampled,tail_drop_carry=cut_tail(sampled,drop_frames=drop_extra,context_frames=TAIL_DROP_CONTEXT_FRAMES)
+            sampling_reports.append(f"chunk {sequence_index+1}/{chunks}: tail drop cut the last {drop_extra} of {tail_drop_carry.source_frames} sampled frames; {int(tail_drop_carry.sound.shape[-1])}T of sound carried to chunk {sequence_index+2}")
         entry=make_chunk_entry(latent=sampled,plan=chunk_plan,prompt=prompt,prompt_hash=prompt_hash_value,seed=seed,context_frames=context_frames,motion_score=motion_score,reused=False); previous_state=entry_to_state(entry); entries.append(entry)
         _record_context_diagnostics(tracker=context_diagnostics,reports=sampling_reports,state=previous_state,continuity=continuity,reused=False)
         if storage_controller is not None: storage_controller.commit_group((entry,), positions=(sequence_index,))
@@ -1437,7 +1461,7 @@ def _run_runtime_internal(*,model:Any,clip:Any,video_vae:Any,audio_vae:Any,sampl
             first_latent=None if terminal_masked else assets.first_latent,
             last_latent=assets.last_latent,
         )
-        video_context=None; audio_context=None; context_before=None; motion_score=0.0
+        video_context=None; audio_context=None; context_before=None; motion_score=0.0; tail_drop_held=None
         if initial_pair:
             conditioning=base_conditioning
             physical_clip_index=1
@@ -1464,6 +1488,10 @@ def _run_runtime_internal(*,model:Any,clip:Any,video_vae:Any,audio_vae:Any,sampl
                         "terminal merged 10-second sample with masked AV target "
                         "prefix 22f/37T; no Continuum Reference rows"
                     )
+                    if tail_drop_carry is not None:
+                        from ..v3.tail_drop import hold_sound_through
+                        latent,tail_drop_held=hold_sound_through(latent,tail_drop_carry,context_frames=TERMINAL_MERGE_CONTEXT_FRAMES,sound_release=tail_drop.sound_release)
+                        reason=f"{reason}; {tail_drop_held.report}"
                 else:
                     from ..v3.masked_continuation import build_masked_video_prefix_latent
                     latent=build_masked_video_prefix_latent(
@@ -1624,6 +1652,9 @@ def _run_runtime_internal(*,model:Any,clip:Any,video_vae:Any,audio_vae:Any,sampl
                         latent,
                         TERMINAL_MERGE_CONTEXT_FRAMES,
                     )
+                    if tail_drop_held is not None:
+                        from ..v3.tail_drop import restore_held_sound
+                        sampled=restore_held_sound(sampled,latent,tail_drop_held)
                 else:
                     from ..v3.masked_continuation import restore_masked_video_prefix
                     sampled=restore_masked_video_prefix(
