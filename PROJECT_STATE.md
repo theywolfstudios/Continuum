@@ -11,11 +11,14 @@ released over `Sound Release` audio steps (`v3/tail_drop.py`, ported from
 H3 Motion Context 0.8.0, GPL-3.0; see THIRD_PARTY_NOTICES.md). Kept lengths,
 plans, State and Session formats and the exact total are those of the run
 without it; a run with it on has its own Run identity. It rides only on the
-Masked AV route, is refused with Driving Audio, Timeline Video, Still Image
-Guide or Second Pass, and a chunk too short to hold the carried sound is
-named before sampling. Disconnected or off, nothing changes. Public
-registration is fifteen nodes. CPU without ComfyUI Core: 2,193 passed,
-384 skipped (Core-dependent).
+Masked AV route, is refused with Driving Audio, Timeline Video or Still
+Image Guide, and a chunk too short to hold the carried sound is named
+before sampling. The Sampler's refine capture records a cut chunk as it is
+kept, so a Second Pass refines the same chunks as without Tail Drop (as
+first merged, the Sampler read its own always-on capture as a connected
+Second Pass and refused every run). Disconnected or off, nothing changes.
+Public registration is fifteen nodes. CPU without ComfyUI Core:
+2,204 passed, 384 skipped (Core-dependent).
 Not run: tools/validate.ps1, live loading, a browser, any GPU generation.
 
 ## Chunks down to 1 second (Experimental) — source update

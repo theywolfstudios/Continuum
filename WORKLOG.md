@@ -1,5 +1,40 @@
 # Public development log
 
+## 2026-11-30 — Tail Drop refused every V3.9 run
+
+The first real render with `Drop Tail` on stopped at the Sampler: "Tail
+Drop cannot be combined with Second Pass". No Second Pass was connected.
+The refusal read `capture_refine_context`, and the V3.5 Sampler and every
+one after it switch that capture on for every run, so that a Second Pass
+can be connected later. On the V3.9 Sampler the check was always true and
+Tail Drop could not run at all.
+
+The tests did not see it because none of them ran the Sampler node. The
+runtime tests called `run_sequence` with the capture off, and the one
+node test replaced the V3.8 `run` underneath the V3.9 input. Driving the
+real node on CPU with a studio's inputs reproduced the refusal at once.
+
+Removing the check alone would have been worse than leaving it. The
+capture recorded a cut chunk at its sampled length, 17 frames more than
+it keeps, and after the last chunk the V3.9 Sampler pairs the capture
+with the Assembly Plan, which describes the kept chunks: "refine group 0
+source shape differs from assembly plan", at the end of a full render.
+The same node-level test showed that one too.
+
+The fix is in the capture. A Second Pass works from the accepted latents
+and the Assembly Plan, and with Tail Drop both are those of the run
+without it, so the capture of a cut chunk is now built for the frames it
+keeps: conditioning from the same `attach_keyframes` call at the kept
+frame count, and the kept latent's shape. The test compares the whole
+capture of a Tail Drop run with the capture of the same run without it,
+and they are equal. The Second Pass entry is gone from
+`tail_drop_refusal`; the claim that a Second Pass is "placed against a
+chunk's sampled frames" in the entry below was wrong.
+
+Run: CPU, without ComfyUI Core, `python -m pytest -q -p no:cacheprovider`
+on macOS. Not run: tools/validate.ps1, live loading in ComfyUI, a browser,
+any GPU generation, and a Second Pass after a Tail Drop run.
+
 ## 2026-11-30 — Tail Drop and Sound Release
 
 H3 Motion Context 0.8.0 added two things the Masked AV route here did not

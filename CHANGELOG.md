@@ -1,5 +1,30 @@
 # Changelog
 
+## Unreleased — Tail Drop: the V3.9 Sampler no longer refuses every run
+
+- With `Drop Tail` on, the V3.9 Sampler stopped before sampling with
+  "Tail Drop cannot be combined with Second Pass", whether or not a Second
+  Pass was connected. The Sampler captures its Second Pass context on every
+  run, and Tail Drop read that capture as a connected Second Pass. The
+  check is removed: the Sampler cannot see what follows it.
+- A second failure sat behind that one and is fixed with it. A cut chunk
+  was captured 17 frames longer than it is kept, so the Sampler's own check
+  of the capture against the Assembly Plan would have failed after the last
+  chunk sampled. A cut chunk is now captured as it is kept, which is the
+  capture of the same run without Tail Drop.
+- A Second Pass after a Tail Drop run refines the frames each chunk keeps.
+  That pairing has not been generated on a GPU. Driving Audio, Timeline
+  Video and Still Image Guide are still refused before sampling.
+- The tests now drive the V3.9 Sampler node itself, capture on, with the
+  inputs a studio sends: no image, First Image, First and Last Image (the
+  merged last pair), Reference Images per chunk, Chunk Timings, 5 to 15
+  second chunks. The first tests called the runtime with the capture off,
+  which no V3.9 graph does.
+- A run without Tail Drop is unchanged. Sampling Contract v6, Graph
+  Contract v4, Run Storage and State/Session formats, node IDs, socket and
+  widget order and the shipped workflow files are unchanged. Package
+  version remains 3.10.3. Checked on CPU only.
+
 ## Unreleased — Tail Drop and Sound Release (Experimental)
 
 - New node **H3 Continuum Tail Drop (Experimental)** and a V3.9 Sampler input
@@ -18,8 +43,8 @@
   the Masked AV route (Balanced, Standard, Audio Continuity on), and every
   chunk after the first must be long enough to hold the carried sound
   (roughly 2 s, 2.5 s for the last). A run that cannot carry it, or that
-  also connects Driving Audio, Timeline Video, Still Image Guide or Second
-  Pass, stops **before anything samples** and says why.
+  also connects Driving Audio, Timeline Video or Still Image Guide, stops
+  **before anything samples** and says why.
 - Ported from H3 Motion Context 0.8.0 (GPL-3.0); the method is Roycho's
   Geiru Context, from seitanism's MultiRef. See THIRD_PARTY_NOTICES.md.
 - Disconnected or switched off, a run is unchanged. Sampling Contract v6,

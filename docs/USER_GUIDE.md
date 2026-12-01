@@ -120,7 +120,7 @@ Chunks you do not list keep the Sampler's `Seconds per Chunk`. Each value must b
 
 ## Continue from before the last frames — Tail Drop (Experimental)
 
-**Status:** new on main and not GPU-tested. The frame and sound arithmetic and the Sampler's runtime path are covered by CPU tests; the node has not been checked in a browser, and no video has been generated with it. Try it on a new Run before relying on it.
+**Status:** new on main and not GPU-tested. The frame and sound arithmetic, the runtime and the V3.9 Sampler node itself are covered by CPU tests; the node has not been checked in a browser, and no video has been generated with it. As first merged, the Sampler stopped every run that had `Drop Tail` on with "Tail Drop cannot be combined with Second Pass", connected or not; that is fixed. Try it on a new Run before relying on it.
 
 H3's last frames of a chunk come out slightly degraded. A continuation that holds those frames carries the damage into the next chunk, where it can show as the background drifting after the join. **H3 Continuum Tail Drop (Experimental)** continues from just before them instead.
 
@@ -138,7 +138,8 @@ The sound is not cut short with the picture. The next chunk holds the previous c
 | Continuity is not `Balanced — 22 frames`, the backend is not `Standard`, or `Audio Continuity` is off | The Sampler stops before sampling and says so. Tail Drop rides on the Masked AV route only. |
 | A chunk after the first is too short to hold the carried sound (roughly under 2 seconds, 2.5 for the last chunk) | The Sampler stops before sampling and names the chunk and a length that fits. |
 | First and Last Image are both connected on 5-second chunks | The merged last pair holds the carried sound like any other chunk. |
-| Driving Audio, Timeline Video, Still Image Guide or Second Pass is connected | The Sampler stops before sampling and names it. |
+| Driving Audio, Timeline Video or Still Image Guide is connected | The Sampler stops before sampling and names it. |
+| A Second Pass follows the Sampler | It refines the frames each chunk keeps, the same chunks it refines without Tail Drop. This pairing has not been generated on a GPU. |
 | A continued chunk's sound runs about 0.7 seconds into the next chunk | That is the sound of the cut frames, held. The next chunk's picture there is generated to it, and the next chunk's own speech starts after it, so leave that long before its first line. |
 
 **Saved runs.** A run with Tail Drop on has its own Run identity, so it never reuses chunks made without it, and changing `Sound Release` starts a new Run. The cut sound is carried to the next chunk in memory only. When a chunk is reused from a saved Run, the first chunk generated after it has no carried sound and holds to the join, as without Tail Drop.
