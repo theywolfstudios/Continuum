@@ -469,6 +469,10 @@ from .v3.tail_drop_nodes import H3ContinuumTailDrop
 
 NODE_CLASS_MAPPINGS["H3ContinuumTailDrop"] = H3ContinuumTailDrop
 
+from .v3.re_anchor_nodes import H3ContinuumReAnchor
+
+NODE_CLASS_MAPPINGS["H3ContinuumReAnchor"] = H3ContinuumReAnchor
+
 # V3.8 exports only its audited launch surface. The imports and merged mappings
 # above intentionally stay in place because the V3.8 implementation still
 # inherits and reuses historical modules internally.
@@ -488,6 +492,7 @@ _PUBLIC_NODE_DISPLAY_NAMES = {
     "H3ContinuumLoraPlan": "H3 Continuum LoRA Plan (Experimental)",
     "H3ContinuumChunkTimings": "H3 Continuum Chunk Timings (Experimental)",
     "H3ContinuumTailDrop": "H3 Continuum Tail Drop (Experimental)",
+    "H3ContinuumReAnchor": "H3 Continuum Re-anchor (Experimental)",
 }
 NODE_CLASS_MAPPINGS = {
     node_id: NODE_CLASS_MAPPINGS[node_id]

@@ -894,10 +894,19 @@ class H3ContinuumSamplerV39(H3ContinuumSamplerV38):
              "tooltip": "Connect H3 Continuum Tail Drop to continue each chunk from before its "
                         "degraded last 17 frames. Needs Balanced Continuity with Audio Continuity on."},
         )
+        # Appended after tail_drop for the same reason. Disconnected, or
+        # switched off, runs exactly as without this input.
+        from .re_anchor import RE_ANCHOR_TYPE
+        optional["re_anchor"] = (
+            RE_ANCHOR_TYPE,
+            {"display_name": "Re-anchor (Optional, Experimental)",
+             "tooltip": "Connect H3 Continuum Re-anchor to pull each join's carried frames back "
+                        "toward the look of the first chunk, against colour and contrast drift."},
+        )
         schema["optional"] = optional
         return schema
 
-    def run(self, reference_images=None, lora_plan=None, chunk_timings=None, tail_drop=None, **kwargs):
+    def run(self, reference_images=None, lora_plan=None, chunk_timings=None, tail_drop=None, re_anchor=None, **kwargs):
         # The public V3.9 schema owns a single Reference input. Stale API
         # keys must not create a second route around that input.
         for name in (
@@ -914,8 +923,9 @@ class H3ContinuumSamplerV39(H3ContinuumSamplerV38):
         kwargs["image_references"] = extra
         from .chunk_timings import chunk_timings_scope
         from .lora_runtime import lora_plan_scope, make_lora_plan_runtime
+        from .re_anchor import re_anchor_scope
         from .tail_drop import tail_drop_scope
-        with chunk_timings_scope(chunk_timings), lora_plan_scope(make_lora_plan_runtime(lora_plan)), tail_drop_scope(tail_drop):
+        with chunk_timings_scope(chunk_timings), lora_plan_scope(make_lora_plan_runtime(lora_plan)), tail_drop_scope(tail_drop), re_anchor_scope(re_anchor):
             outputs = super().run(_reference_routing_settings=selectors, **kwargs)
         if not isinstance(outputs, tuple) or len(outputs) < 4:
             return outputs

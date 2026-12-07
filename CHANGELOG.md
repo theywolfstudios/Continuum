@@ -1,5 +1,41 @@
 # Changelog
 
+## Unreleased — Re-anchor (Experimental)
+
+- New node **H3 Continuum Re-anchor (Experimental)** and a V3.9 Sampler input
+  `Re-anchor (Optional, Experimental)`, appended after `Tail Drop`. Every
+  chunk continues from frames the chunk before it made, takes on their look
+  and adds a little of its own, so over many chunks contrast and colour can
+  walk away from where the video began (Issue #13). With `Re-anchor` on, the
+  look of the first frames the run carries forward (the end of chunk 1) is
+  the anchor, and at every later join the carried frames are pulled part of
+  the way back to it before the next chunk continues from them.
+- Only global brightness, contrast and colour are matched: the mean and
+  spread of luma and of two chroma differences over the carried frames,
+  with each spread stretched or squeezed by at most 0.5-2.0. Nothing is
+  blurred, warped or resized. `Strength` (0-1, default 0.5) is how far the
+  frames are pulled at each join.
+- Only the copy the next chunk continues from is changed. Kept frames, the
+  State, the sound, the assembly plan, chunk lengths and the exact total are
+  the same as without it. It works with every Continuity and with Tail Drop.
+- Cost: the carried frames are decoded with the Video VAE at every join and
+  encoded again at every join after the first. A join already at the anchor
+  (a correction under half an 8-bit level) is left as it is and not encoded.
+- The arithmetic is this package's own Issue #13 R2.7 diagnostic
+  (`tools/gpu_diagnostic_node/soft_reanchor.py`), unchanged and checked
+  against it. That diagnostic corrected one join; this corrects every join
+  after the first and keeps the anchor as six numbers.
+- Disconnected, switched off, at a Strength of 0 or on a run with a single
+  join, a run is unchanged and the Video VAE is not used for this. Sampling
+  Contract v6, Graph Contract v4, Run Storage and State/Session formats,
+  existing node IDs, socket/widget order and the shipped workflow files are
+  unchanged; a run it corrects gets its own Run identity. Public
+  registration is now sixteen nodes. Package version remains 3.10.3.
+- Checked on CPU only. Nothing has been generated with it on a GPU, the node
+  has not been opened in a browser, and whether it holds a look across seeds
+  is not known: the R2.7 diagnostic it comes from helped some runs and not
+  others.
+
 ## Unreleased — Tail Drop: the V3.9 Sampler no longer refuses every run
 
 - With `Drop Tail` on, the V3.9 Sampler stopped before sampling with

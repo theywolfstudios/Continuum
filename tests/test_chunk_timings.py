@@ -611,8 +611,8 @@ def test_sampler_input_is_appended_last_and_only_on_v39():
     new = driving_nodes.H3ContinuumSamplerV39.INPUT_TYPES()
     assert "chunk_timings" not in old["optional"] and "chunk_timings" not in old["required"]
     assert new["required"] == old["required"]
-    # Tail Drop was appended after the Chunk Timings input.
-    assert list(new["optional"])[-2:] == ["chunk_timings", "tail_drop"]
+    # Tail Drop, then Re-anchor, were appended after the Chunk Timings input.
+    assert list(new["optional"])[-3:] == ["chunk_timings", "tail_drop", "re_anchor"]
     assert new["optional"]["chunk_timings"][0] == CHUNK_TIMINGS_TYPE
 
 
