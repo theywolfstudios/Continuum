@@ -1,5 +1,25 @@
 # Public source status
 
+## Re-anchor (Experimental) — source update
+
+H3 Continuum Re-anchor (Experimental) feeds the V3.9 Sampler's
+`Re-anchor (Optional, Experimental)` input, appended after Tail Drop. On,
+the look of the first frames a run carries forward is measured (global
+luma and chroma mean and spread, decoded with the Video VAE), and at every
+later join the carried frames are pulled `Strength` (0-1, default 0.5) of
+the way back to it and encoded again before the next chunk continues from
+them (`v3/re_anchor.py`; the arithmetic is the Issue #13 R2.7 diagnostic's,
+unchanged). Only the copy the next chunk continues from changes: kept
+frames, State, sound, plans, lengths and the exact total are those of the
+run without it, and a run it corrects has its own Run identity. It works on
+the masked routes, the reference-context route and the merged last pair,
+and with Tail Drop. Disconnected, off, at a Strength of 0 or with a single
+join, nothing changes and the Video VAE is not used for it. Public
+registration is sixteen nodes. CPU without ComfyUI Core:
+2,242 passed, 384 skipped (Core-dependent).
+Not run: tools/validate.ps1, live loading, a browser, any GPU generation.
+Whether it reduces Issue #13's drift on a GPU is not known.
+
 ## Tail Drop and Sound Release (Experimental) — source update
 
 H3 Continuum Tail Drop (Experimental) feeds the V3.9 Sampler's

@@ -146,6 +146,36 @@ The sound is not cut short with the picture. The next chunk holds the previous c
 
 **Credit.** The method is Roycho's (Geiru Context Suite), from seitanism's MultiRef. The code is ported from [H3 Motion Context](https://github.com/NikoDemon80/ComfyUI-H3-Motion-Context) 0.8.0, which is GPL-3.0; see [third-party notices](../THIRD_PARTY_NOTICES.md).
 
+## Hold the look over many chunks — Re-anchor (Experimental)
+
+**Status:** new on main and not GPU-tested. The arithmetic, the runtime and the V3.9 Sampler node itself are covered by CPU tests; the node has not been checked in a browser, and no video has been generated with it. Whether it holds a look on your model and prompt is something only a render can show. Try it on a new Run before relying on it.
+
+Every chunk after the first continues from frames the chunk before it made. It takes on their look and adds a little of its own, so over many chunks the contrast and colour can walk away from where the video began ([Issue #13](https://github.com/ukr8b3g-cmyk/ComfyUI-H3-Continuum/issues/13)). **H3 Continuum Re-anchor (Experimental)** pulls the frames each chunk continues from back toward the look of the first chunk.
+
+1. Add the node (`MiniMax H3/Continuum/Input`).
+2. Turn `Re-anchor` on.
+3. Connect `re_anchor` to the V3.9 Sampler's `Re-anchor (Optional, Experimental)` input.
+
+The frames chunk 2 continues from (the end of chunk 1) are the anchor. From chunk 3 on, the frames a chunk continues from are first matched part of the way to the anchor's brightness, contrast and colour. Only those global measures are matched, so nothing in the picture moves. **Chunk lengths, the total and the sound do not change**, and the frames each chunk keeps are not edited: the correction shows as the next chunk's own frames starting from the corrected look.
+
+`Strength` sets how far the frames are pulled at each join: 0.5 is the default, 1 matches the anchor fully, 0 does nothing.
+
+| Situation | What happens |
+|---|---|
+| `Re-anchor` is off, `Strength` is 0, or the node is disconnected | The run is exactly the run without it. |
+| The run has one or two chunks | Nothing to correct: the only join is the anchor. The run is exactly the run without it. |
+| A join is already at the anchor | The frames are left as they are and not encoded again. |
+| The scene's light or palette is meant to change (day to night, indoors to outdoors) | Re-anchor pulls it back toward chunk 1. Lower `Strength`, or leave it off for that video. |
+| Tail Drop is connected too | Both apply: the frames before the cut are the ones corrected, and the carried sound is untouched. |
+| First and Last Image are both connected on 5-second chunks | The join into the merged last pair is corrected like any other. |
+| Any Continuity | It works on Balanced, Fast and Strong. |
+
+**Cost.** Each join decodes the carried frames with the Video VAE, and each join after the first encodes them again. On a GPU that holds the model and the VAE together this is seconds a join; where the VAE has to displace the model, each join pays for that too.
+
+**Saved runs.** A run Re-anchor corrects has its own Run identity, so it never reuses chunks made without it, and changing `Strength` starts a new Run. When a saved Run is continued, the anchor is measured again from the same saved first chunk, so each queue run repeats the decodes and encodes of the joins before it.
+
+**Where it comes from.** The matching is this package's own Issue #13 R2.7 diagnostic, which corrected one join and helped some runs and not others. Re-anchor applies it at every join.
+
 ## Out of memory in a later chunk while memory is free
 
 **Status:** new on main and not GPU-tested. The cause was read from ComfyUI Core source. The reported stop has not been reproduced, and whether this change removes it has not been measured.
@@ -537,7 +567,7 @@ The same graph can be used as the quick Turbo path: disable Spectrum, enable exa
 
 [Issue #13](https://github.com/ukr8b3g-cmyk/ComfyUI-H3-Continuum/issues/13) remains open. Repeated continuation can increase contrast, edge energy, or apparent sharpness on some prompts and trajectories. V3.8 Standard has **no active production mitigation** for this issue; it preserves the accepted Masked AV behavior.
 
-An experimental prefix-amplitude renormalization produced a strong improvement in one `6 × 5 s` run, but a later frozen `4 × 8 s` A/B/C gate did not reproduce the target drift and therefore applied gains of `1.0`; Standard and the experimental arm were bit-exact. The older Compatibility route did not justify replacing Standard and raised a separate boundary-audio concern. The accurate release statement is therefore: **the issue is not proven fixed, the current Standard path is unchanged, and experimental mitigation stays Default Off**. Report the first and worst affected chunk, workflow JSON, prompt, seed, model/LoRA, Steps/SIGMAS, size, Continuity, and Audio Continuity when reproducing it.
+An experimental prefix-amplitude renormalization produced a strong improvement in one `6 × 5 s` run, but a later frozen `4 × 8 s` A/B/C gate did not reproduce the target drift and therefore applied gains of `1.0`; Standard and the experimental arm were bit-exact. The older Compatibility route did not justify replacing Standard and raised a separate boundary-audio concern. The accurate release statement is therefore: **the issue is not proven fixed, the current Standard path is unchanged, and experimental mitigation stays Default Off**. One such mitigation can be connected from the graph: [Re-anchor (Experimental)](#hold-the-look-over-many-chunks--re-anchor-experimental), off unless switched on and not GPU-tested. Report the first and worst affected chunk, workflow JSON, prompt, seed, model/LoRA, Steps/SIGMAS, size, Continuity, and Audio Continuity when reproducing it.
 
 > **Support boundary:** The original V3.8 launch surface had seven IDs. V3.8X2 registers ten IDs including the Video Adapter and two deprecated loader compatibility IDs; V3.9 adds two more, for twelve. Some retain earlier IDs, including Finalize (`H3ContinuumAssembleSeamV35`) and Second Pass (`H3ContinuumSecondPassV35`); this does not make all older workflows compatible. Use the matching historical Release/tag for unsupported node IDs. See [V3.8 Release and Migration Policy](V38_RELEASE_AND_MIGRATION.md).
 

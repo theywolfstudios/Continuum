@@ -614,6 +614,9 @@ def _run_runtime_internal(*,model:Any,clip:Any,video_vae:Any,audio_vae:Any,sampl
             tail_drop_targets=[int(round(count*float(chunk_seconds)*FPS)) for count in range(1,int(chunks)+1)] if chunk_durations is None else [frames_through(count,chunk_seconds=chunk_seconds,durations=chunk_durations) for count in range(1,int(chunks)+1)]
             tail_drop_error=tail_drop_plan_error(tail_drop_targets)
         if tail_drop_error is not None: raise SequenceRuntimeError(tail_drop_error)
+    from ..v3.re_anchor import ReAnchorRun, active_re_anchor, re_anchor_identity, re_anchor_joins
+    re_anchor=active_re_anchor() if re_anchor_joins(chunks=int(chunks),has_initial_state=initial_state is not None)>0 else None
+    re_anchor_run=ReAnchorRun(re_anchor) if re_anchor is not None else None
     # Legacy workflow input only. Runtime compatibility is advisory in V3.4.
     strict_compatibility=False
     if width<=0 or height<=0 or width%32 or height%32: raise SequenceRuntimeError("width and height must be positive multiples of 32")
@@ -709,6 +712,7 @@ def _run_runtime_internal(*,model:Any,clip:Any,video_vae:Any,audio_vae:Any,sampl
         sequence_identity_hash=_flf_contract_identity(sequence_identity_hash)
     sequence_identity_hash=_continuation_transport_identity(sequence_identity_hash,continuation_transport)
     sequence_identity_hash=tail_drop_identity(sequence_identity_hash,tail_drop)
+    sequence_identity_hash=re_anchor_identity(sequence_identity_hash,re_anchor)
     current_model_fingerprint=model_fingerprint(model,extra_wrapper_keys=("h3_continuum_join.apply_model.v1",))
     if storage_controller is not None:
         runtime_coordinator.assert_storage_session_compatible()
@@ -1155,6 +1159,7 @@ def _run_runtime_internal(*,model:Any,clip:Any,video_vae:Any,audio_vae:Any,sampl
                         f"{continuation_transport} requires {required_context}-frame continuity"
                     )
                 video_context,audio_context,grid_offset=select_context(previous_state,context_frames,include_audio=preserve_audio)
+                if re_anchor_run is not None: video_context,re_anchor_note=re_anchor_run.apply(video_context,video_vae=video_vae,chunk=sequence_index+1); sampling_reports.append(f"chunk {sequence_index+1}/{chunks}: {re_anchor_note}")
                 context_before=context_fingerprint(video_context,audio_context)
                 if preserve_audio:
                     from ..v3.masked_continuation import build_masked_av_prefix_latent
@@ -1192,7 +1197,9 @@ def _run_runtime_internal(*,model:Any,clip:Any,video_vae:Any,audio_vae:Any,sampl
                     )
                 conditioning=base_conditioning
             else:
-                video_context,audio_context,grid_offset=select_context(previous_state,context_frames,include_audio=bool(audio_continuity)); context_before=context_fingerprint(video_context,audio_context)
+                video_context,audio_context,grid_offset=select_context(previous_state,context_frames,include_audio=bool(audio_continuity))
+                if re_anchor_run is not None: video_context,re_anchor_note=re_anchor_run.apply(video_context,video_vae=video_vae,chunk=sequence_index+1); sampling_reports.append(f"chunk {sequence_index+1}/{chunks}: {re_anchor_note}")
+                context_before=context_fingerprint(video_context,audio_context)
                 conditioning=prepare_conditioning(base_conditioning,video_context=video_context,audio_context=audio_context,audio_grid_offset=grid_offset,context_frames=context_frames,new_frame_count=shape.total_frames,first_frame_policy=POLICY_REPLACE,preserve_last_frame=True)
                 context_interop_emitted=True
             clip_index=int(previous_state["clip_index"])+1; chunk_plan=make_plan(continuation=True,clip_index=clip_index,total_frames=shape.total_frames,trim_frames=context_frames,width=width,height=height,context_frames=context_frames,state_capacity_frames=largest_context_capacity(shape.net_new_frames),requested_extend_seconds=chunk_seconds if chunk_durations is None else chunk_seconds_at(sequence_index,chunk_seconds=chunk_seconds,durations=chunk_durations),debug=debug)
@@ -1481,6 +1488,7 @@ def _run_runtime_internal(*,model:Any,clip:Any,video_vae:Any,audio_vae:Any,sampl
                 TERMINAL_MERGE_CONTEXT_FRAMES,
                 include_audio=bool(audio_continuity) if not terminal_masked else masked_audio,
             )
+            if re_anchor_run is not None: video_context,re_anchor_note=re_anchor_run.apply(video_context,video_vae=video_vae,chunk=pair_start+1); sampling_reports.append(f"chunk {pair_start+1}/{chunks}: {re_anchor_note}")
             context_before=context_fingerprint(video_context,audio_context)
             if terminal_masked:
                 if masked_audio:

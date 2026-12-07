@@ -1,5 +1,47 @@
 # Public development log
 
+## 2026-12-07 — Re-anchor
+
+Issue #13 is still open: on a long run the contrast, sharpness and colour
+of later chunks walk away from the first. The six-chunk tests behind that
+issue showed where it comes from. Reusing a fixed prefix cut the drift
+substantially, and carrying fewer frames or holding them more softly did
+not, so the amplifier is the recursion itself: each chunk is handed the
+previous chunk's own output as the truth.
+
+The R2.7 diagnostic (`tools/gpu_diagnostic_node/soft_reanchor.py`) tried the
+gentlest correction of that kind: decode the carried frames, match their
+global luma and chroma statistics half way to those of the first carried
+frames, encode, and continue from the result. It did this once, at Group 4,
+and never left the diagnostic node.
+
+`v3/re_anchor.py` is that arithmetic as an input the V3.9 Sampler can take,
+applied at every join after the first. The first frames a run carries (the
+end of chunk 1) are measured and kept as six numbers; each later join's
+carried frames are pulled `Strength` of the way to them. Three call sites
+in `v2/sequence.py` select the frames a chunk continues from (the masked
+routes, the reference-context route and the merged last pair), and each
+hands them to the run's `ReAnchorRun` before the fingerprint that guards
+them during sampling is taken. The State is never written to; the corrected
+copy lives only in the next chunk's target. A test compares the port with
+the diagnostic's own function at three strengths.
+
+A saved Run that is continued walks its accepted chunks through the same
+preparation to rebuild the refine capture, so the anchor is measured again
+from the same saved first chunk and the same joins are corrected again.
+That keeps the capture equal to an unbroken run's, at the price of
+repeating those decodes and encodes on every queue run.
+
+What this does not show is whether it works. The suite drives the real
+V3.9 Sampler node on CPU with a studio's inputs and a Video VAE whose
+round trip can be read, and proves which frames each chunk is handed. It
+cannot say what H3 does with a prefix that has been through the VAE again,
+whether a correction at a join shows as a step, or whether the look holds
+across seeds. A fixed anchor is also wrong for a video whose light is meant
+to change. It ships Experimental and off.
+
+Not run: tools/validate.ps1, live loading, a browser, any GPU generation.
+
 ## 2026-11-30 — Tail Drop refused every V3.9 run
 
 The first real render with `Drop Tail` on stopped at the Sampler: "Tail
