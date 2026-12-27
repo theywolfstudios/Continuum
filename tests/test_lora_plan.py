@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import copy
+import uuid
 from types import SimpleNamespace
 
 import pytest
@@ -377,6 +378,75 @@ def test_runtime_hashes_before_sampling_and_loads_only_when_a_group_is_sampled()
     assert runtime.plan_report_lines()[1] == "- Chunk 2: style @ 0.8"
     runtime.release()
     assert runtime._variant is None and runtime._files == {}
+
+
+class _IdCore(_FakeCore):
+    """Patches as Core's ModelPatcher does: a new random id per patched clone."""
+
+    def __init__(self, *, patches_weights=True):
+        super().__init__()
+        self.patches_weights = patches_weights
+
+    def apply(self, model, lora, strength, metadata):
+        patched = SimpleNamespace(patches_uuid=model.patches_uuid)
+        if self.patches_weights:
+            patched.patches_uuid = uuid.uuid4()
+        return patched, 5
+
+    def ids(self, base, plan, *, chunks=3):
+        runtime = self.runtime(plan)
+        runtime.compile(chunks=chunks, terminal_merge_enabled=False)
+        ids = [runtime.model_for_group(base, physical_group=group).patches_uuid
+               for group in range(1, chunks + 1)]
+        runtime.release()
+        return ids
+
+
+def test_the_same_loras_on_the_same_model_keep_one_patch_identity_across_takes():
+    base = SimpleNamespace(patches_uuid=uuid.uuid4())
+    plan = _plan(("style", 0.8, "1,3"))
+    first, second = _IdCore().ids(base, plan), _IdCore().ids(base, plan)
+    assert first == second
+    assert first[0] == first[2] != base.patches_uuid
+    assert first[1] == base.patches_uuid
+
+
+def test_patch_identity_follows_file_strength_order_and_input_model():
+    base = SimpleNamespace(patches_uuid=uuid.uuid4())
+    other = SimpleNamespace(patches_uuid=uuid.uuid4())
+    ids = [_IdCore().ids(model, _plan(*rows), chunks=1)[0] for model, rows in (
+        (base, [("style", 0.8, "1")]),
+        (base, [("style", 0.9, "1")]),
+        (base, [("motion", 0.8, "1")]),
+        (base, [("style", 0.8, "1"), ("motion", 0.8, "1")]),
+        (base, [("motion", 0.8, "1"), ("style", 0.8, "1")]),
+        (other, [("style", 0.8, "1")]),
+    )]
+    assert len(set(ids)) == len(ids)
+    assert not {base.patches_uuid, other.patches_uuid} & set(ids)
+
+
+def test_a_lora_that_patches_no_weight_leaves_the_identity_alone():
+    base = SimpleNamespace(patches_uuid=uuid.uuid4())
+    ids = _IdCore(patches_weights=False).ids(base, _plan(("style", 0.8, "2")))
+    assert ids == [base.patches_uuid] * 3
+
+
+@pytest.mark.parametrize("selector,reloads", [
+    ("1-3", 0),   # one set for the whole run
+    ("1,3", 2),   # the last chunk leaves what the first one needs (was 3)
+    ("1", 2), ("2", 2), ("3", 2), ("1-2", 2), ("2-3", 2),  # a switch is a reload
+])
+def test_reloads_per_take_are_the_changes_of_set_and_nothing_more(selector, reloads):
+    # Core loads every weight again when the id differs from the loaded one
+    base, loaded, counted = SimpleNamespace(patches_uuid=uuid.uuid4()), None, []
+    for _take in range(3):
+        count = 0
+        for wanted in _IdCore().ids(base, _plan(("style", 0.8, selector))):
+            count += loaded is not None and wanted != loaded
+            loaded = wanted
+        counted.append(count)
+    assert counted[1:] == [reloads, reloads]
 
 
 def test_runtime_reports_unreadable_files_and_uncompiled_use():

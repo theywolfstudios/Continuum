@@ -89,7 +89,7 @@ Use **H3 Continuum LoRA Plan (Experimental)** to apply a model-only LoRA to some
 
 **Saved runs.** With `Progress = On`, changing the plan keeps every chunk before the first chunk whose LoRAs changed, and regenerates from there. Attaching a plan to an existing V3.9 run works the same way: a LoRA first used on Chunk 4 keeps Chunks 1–3. A LoRA is recognised by its file content, so renaming the file changes nothing and replacing it counts as a change. Earlier Takes stay in Render History.
 
-**Limits.** Model strength only, no CLIP strength. The sampler and sigma schedule are shared by all chunks, so a Turbo LoRA on only some chunks is not supported. Second Pass uses its own MODEL input and does not read the plan. Core re-patches the model weights when the LoRA set changes between chunks, which adds time at that boundary. The V3.8 Sampler does not have this input. Details: [LoRA Plan contract](LORA_PLAN_CONTRACT_V1.md).
+**Limits.** Model strength only, no CLIP strength. The sampler and sigma schedule are shared by all chunks, so a Turbo LoRA on only some chunks is not supported. Second Pass uses its own MODEL input and does not read the plan. Core loads and patches the whole model again when the LoRA set changes between chunks, which adds time at that boundary. The first chunk of a new Take follows the last chunk of the one before, so giving those two the same LoRAs saves one. The V3.8 Sampler does not have this input. Details: [LoRA Plan contract](LORA_PLAN_CONTRACT_V1.md).
 
 ## Different length per chunk — Chunk Timings (Experimental)
 

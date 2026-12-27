@@ -71,7 +71,7 @@ An older package version does not write these keys. It recomputes chunk contract
 - Files are resolved and hashed before sampling starts. A missing or unreadable file stops the Sampler before any chunk is generated.
 - A file is loaded when the first group that uses it is sampled. Reused groups load nothing.
 - Loading and patching use the calls Core's model-only LoRA loader uses (`comfy.utils.load_torch_file`, `comfy.sd.load_lora_for_models` with no CLIP).
-- One patched MODEL is built per distinct LoRA set and cloned for each group, so consecutive groups with the same set do not trigger a weight re-patch. A change of set does.
+- One patched MODEL is built per distinct LoRA set and cloned for each group, so consecutive groups with the same set do not trigger a weight re-patch. A change of set does. The patched MODEL's weight-patch id is derived from the input MODEL's id and the ordered file hashes and strengths, so the same set does not trigger one from one Queue to the next either. That id is Core's runtime bookkeeping and is never stored.
 
 ## Outside v1
 
