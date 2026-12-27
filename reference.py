@@ -403,6 +403,7 @@ def encode_reference_prompt(
     last_image: torch.Tensor | None = None,
     reference_audio_assets=None,
     timeline_video_assets=None,
+    encode_text=None,
 ) -> list[list[Any]]:
     if any(latent is None for latent in assets.latents):
         raise ReferenceConditioningError("reference latents were not encoded")
@@ -427,13 +428,19 @@ def encode_reference_prompt(
         first_image=first_image,
         last_image=last_image,
     )
-    try:
-        tokens = clip.tokenize(str(prompt), minimax_ref_items=presentation_items)
-    except TypeError as exc:
-        raise ReferenceConditioningError(
-            "This ComfyUI Core/CLIP does not support MiniMax H3 image references"
-        ) from exc
-    conditioning = clip.encode_from_tokens_scheduled(tokens)
+
+    def encode():
+        try:
+            tokens = clip.tokenize(str(prompt), minimax_ref_items=presentation_items)
+        except TypeError as exc:
+            raise ReferenceConditioningError(
+                "This ComfyUI Core/CLIP does not support MiniMax H3 image references"
+            ) from exc
+        return clip.encode_from_tokens_scheduled(tokens)
+
+    # A caller may supply a cached result for the encoder's part alone; the
+    # latents below are attached to it fresh every time.
+    conditioning = encode() if encode_text is None else encode_text(encode)
     refs = []
     for image, latent in zip(assets.images, assets.latents, strict=True):
         refs.append(

@@ -1,5 +1,27 @@
 # Public source status
 
+## Encode before sampling — source update
+
+The V3.9 Sampler prepares the conditioning of every physical group it will
+visit before the first one samples (`v2/sequence.py`), and the prompt cache
+(`v2/h3_builder.py`) now also serves List and Timeline prompts, Reference
+Images, Reference Audio, a repeated Reference Video and the merged last pair.
+It stores the text encoder's output only, 64 entries and at most 2 GiB per
+CLIP, and does not evict a Queue's own entries for its later ones. Follow
+Timeline and the legacy Timeline Video input keep encoding per group, as does
+everything with `H3_CONTINUUM_ENCODE_PER_CHUNK=1` or results left on the GPU.
+Contracts, stored formats, node IDs, sockets, widgets and workflow bytes are
+unchanged, and tests compare the sampled conditioning with the per-group
+path's bit for bit. CPU without ComfyUI Core:
+2,269 passed, 384 skipped (Core-dependent) and one failure, the intermittent
+test_concurrent_hits_do_not_share_returned_tensor_or_corrupt_cache, which also
+fails on the unchanged tree. With ComfyUI Core 0.50.0
+importable on macOS, 16 tests of test_issue31_attention_signature.py fail
+with and without this change. Core's own CLIP, H3 tokenizer and H3 text
+encoder classes at a tiny random size were run through the node by hand.
+Not run: tools/validate.ps1, live loading, a browser, any GPU generation.
+The time saved is not known.
+
 ## Re-anchor (Experimental) — source update
 
 H3 Continuum Re-anchor (Experimental) feeds the V3.9 Sampler's

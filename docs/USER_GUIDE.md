@@ -176,6 +176,17 @@ The frames chunk 2 continues from (the end of chunk 1) are the anchor. From chun
 
 **Where it comes from.** The matching is this package's own Issue #13 R2.7 diagnostic, which corrected one join and helped some runs and not others. Re-anchor applies it at every join.
 
+## Text is encoded before sampling and reused
+
+**Status:** new on main and not GPU-tested. The time it saves has not been measured.
+
+The V3.9 Sampler encodes the prompts of all the chunks it will generate first, then samples them. The text encoder's results stay in RAM, so another seed encodes nothing, and a changed prompt or Reference Image encodes only the chunks it reaches. The generated result is not affected.
+
+- The first chunk starts later than before and the following ones sooner. The console says `H3 Continuum prepared the conditioning of N of N samples before sampling in X s (M text encodes reused)`.
+- Results are kept while the CLIP stays loaded, up to 64 chunks and 2 GiB. A Reference Image takes about 21 MB per megapixel in every chunk that uses it.
+- `Follow Timeline` still encodes with each chunk, because the frames a chunk follows depend on where the run has got to.
+- For the previous behavior, or to compare the two, set the environment variable `H3_CONTINUUM_ENCODE_PER_CHUNK=1` before starting ComfyUI.
+
 ## Out of memory in a later chunk while memory is free
 
 **Status:** new on main and not GPU-tested. The cause was read from ComfyUI Core source. The reported stop has not been reproduced, and whether this change removes it has not been measured.

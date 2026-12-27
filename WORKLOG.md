@@ -1,5 +1,37 @@
 # Public development log
 
+## 2026-12-27 — Encode before sampling
+
+The first step of every chunk was slow on a 32 GB card. H3 (21 GB as int8)
+and its text encoder (15.7 GB) do not fit together, and V3.9's routed path
+called `prepare_group`, which runs the encoder, inside the chunk loop. The
+V3.8 path has always encoded up front; group routing moved it. With Timeline
+prompts nothing was reused either, so every new seed repeated it all.
+
+The loop's groups are known before it starts, and so is everything their
+encode reads, except the source interval of Follow Timeline and the legacy
+Timeline Video chunk. `v2/sequence.py` now prepares exactly the groups the
+loop will visit, in its order, and the loop takes them from there. A held
+group is its conditioning and warnings; the resized pictures are dropped.
+The refine capture already keeps a CPU copy of each group's conditioning to
+the end of the node, so handing groups over one by one does not raise the
+run's peak. A cancel is checked between encodes, since sampling has not begun.
+
+The cache's key names what the encoder is given: the resolved prompt, the
+keyframe and Reference image hashes in order, the video's sampled frames and
+their times, and the number of audio clips (the encoder is told a clip exists,
+not its sound). Only the encoder's output is stored; `minimax_refs` is added
+after it. The least-recently-used rule alone fails for a run larger than the
+cache, dropping each chunk just before the next Take needs it, so a Queue's
+own entries are not evicted for its later ones.
+
+Measured on CPU with Core's tokenizer and encoder: a 1024x1024 picture is
+about 1,030 tokens and a 1920x1088 one about 2,050, which at the encoder's
+5,120 float32 values per token is 21 MB and 42 MB. Hence the 2 GiB limit.
+
+Not measured: how much time it saves on a GPU, and how much RAM a real run
+holds.
+
 ## 2026-12-07 — Re-anchor
 
 Issue #13 is still open: on a long run the contrast, sharpness and colour

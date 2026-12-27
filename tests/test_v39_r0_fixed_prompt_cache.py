@@ -1,11 +1,11 @@
-"""R0/Fixed-only cache parity; no Sampling or CUDA is used by these tests."""
+"""Routed prompt cache parity; no Sampling or CUDA is used by these tests."""
 from types import SimpleNamespace
 
 import pytest
 import torch
 
+from ComfyUI_H3_Continuum_Join.reference_audio import ReferenceAudioAssets
 from ComfyUI_H3_Continuum_Join.v2 import h3_builder, sequence
-from ComfyUI_H3_Continuum_Join.v3 import reference_runtime
 from ComfyUI_H3_Continuum_Join.v3.reference_storage_contract import (
     ReferenceStorageContractError, build_reference_storage_plan,
 )
@@ -95,28 +95,58 @@ def test_last_image_is_cached_by_actual_presentation_not_just_presence():
     assert len(clip.calls[1][1]["images"]) == 2
 
 
-def test_any_selected_reference_in_schedule_keeps_existing_direct_path():
+def test_a_reference_in_one_group_no_longer_keeps_the_others_from_the_cache():
     router = _runtime(slots={"R1": _image(0.2)}, selectors={"R1": "2"}, chunks=3)
-    clip = _clip()
-    for group in (1, 2, 3):
-        _prepare(router, clip, group=group)
-    assert len(clip.calls) == 3
-    assert not hasattr(clip, h3_builder._PROMPT_CACHE_ATTR)
+    clip, events = _clip(), []
+    groups = [_prepare(router, clip, group=group, prompt_cache_event=events.append)
+              for group in (1, 2, 3, 2)]
+    assert events == ["miss", "miss", "hit", "hit"]
+    assert len(clip.calls) == 2
+    assert ["minimax_refs" in group.conditioning[0][1] for group in groups] == [False, True, False, True]
 
 
-@pytest.mark.parametrize("asset", ["reference_audio_assets", "timeline_video_assets"])
-def test_multimodal_inputs_bypass_without_changing_direct_encode_kwargs(monkeypatch, asset):
-    calls = []
-    marker = object()
-    def direct(clip, prompt, **kwargs):
-        calls.append(kwargs)
-        return [[torch.zeros(1), {"prompt": prompt}]]
-    monkeypatch.setattr(reference_runtime, "encode_prompt_conditioning", direct)
-    router, clip = _runtime(slots={}, selectors={}), _clip()
+def _audio(value):
+    latent = torch.full((1, 32, 2, 4), value)
+    return ReferenceAudioAssets(source=None, audio_latent=latent)
+
+
+def _video(value, *, latent=0.0, timestamps=(0.0, 0.5)):
+    item = {"type": "video", "data": torch.full((2, 32, 32, 3), value), "timestamps": list(timestamps)}
+    return SimpleNamespace(item=item, block={"kind": "video", "latent": torch.full((1,), latent)})
+
+
+@pytest.mark.parametrize("slots", [{}, {"R1": _image(0.2)}])
+def test_audio_and_video_reuse_the_text_and_attach_their_own_latents(slots):
+    router = _runtime(slots=slots, selectors={slot: "all" for slot in slots})
+    clip, events = _clip(), []
+
+    def refs(**assets):
+        group = _prepare(router, clip, prompt_cache_event=events.append, **assets)
+        return [ref for ref in group.conditioning[0][1]["minimax_refs"] if ref["kind"] != "image"]
+
+    # the encoder is told a clip exists, not what it sounds like
+    assert float(refs(reference_audio_assets=_audio(1.0))[0]["audio_latent"].mean()) == 1.0
+    assert float(refs(reference_audio_assets=_audio(2.0))[0]["audio_latent"].mean()) == 2.0
+    assert events == ["miss", "hit"]
+    refs(reference_audio_assets=(_audio(1.0), _audio(2.0)))
+    assert events == ["miss", "hit", "miss"]
+
+    # it sees a video's frames and their times
+    events.clear()
+    assert float(refs(timeline_video_assets=_video(0.1, latent=1.0))[0]["latent"]) == 1.0
+    assert float(refs(timeline_video_assets=_video(0.1, latent=2.0))[0]["latent"]) == 2.0
+    refs(timeline_video_assets=_video(0.2))
+    refs(timeline_video_assets=_video(0.1, timestamps=(0.0, 1.0)))
+    assert events == ["miss", "hit", "miss", "miss"]
+
+
+def test_a_video_the_key_cannot_name_is_encoded_every_time():
+    router, clip, events = _runtime(slots={}, selectors={}), _clip(), []
+    video = _video(0.1)
+    video.item["new_core_field"] = 1
     for group in (1, 2):
-        _prepare(router, clip, group=group, **{asset: marker})
-    assert len(calls) == 2 and all(call[asset] is marker for call in calls)
-    assert not hasattr(clip, h3_builder._PROMPT_CACHE_ATTR)
+        _prepare(router, clip, group=group, timeline_video_assets=video, prompt_cache_event=events.append)
+    assert len(clip.calls) == 2 and events == []
 
 
 def test_special_clip_modes_fall_back_without_new_error_or_stop():
