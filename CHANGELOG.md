@@ -1,5 +1,23 @@
 # Changelog
 
+## Unreleased — LoRA Plan: one model reload fewer per Take
+
+- ComfyUI Core loads and patches every H3 weight again when the LoRA set of a
+  sample differs from the one before it. A LoRA Plan rebuilt its patched MODEL
+  on every Queue under a new random id, so the first chunk counted as changed
+  even when the last chunk of the previous Take had used the same LoRAs. The
+  id now comes from the input MODEL, the LoRA files' content, their strengths
+  and their order.
+- This saves one reload per Take when the first and the last chunk use the
+  same LoRAs (a LoRA on chunks 1 and 3 of 3: two reloads, was three), and all
+  of them when every chunk uses the same set. **A change of LoRAs between two
+  chunks is still a reload**, so other patterns cost what they did.
+- The generated result, node IDs, sockets, widgets, workflows, contracts and
+  stored formats are unchanged.
+- Checked on CPU only, including with ComfyUI Core's own MODEL patcher and
+  LoRA loader. Core's dynamic VRAM loader needs a CUDA card and was read, not
+  run. The time saved has not been measured.
+
 ## Unreleased — Text is encoded before sampling, and kept for the next Take
 
 - The V3.9 Sampler now encodes the prompt of every chunk it is about to

@@ -1,5 +1,20 @@
 # Public source status
 
+## LoRA Plan patch id — source update
+
+A LoRA Plan's patched MODEL now carries a weight-patch id derived from the
+input MODEL's id and the ordered file hashes and strengths
+(`v3/lora_runtime.py`), instead of a random one per Queue. Core then reloads
+the model only when the LoRA set really changes from one sample to the next:
+one reload fewer per Take when the first and last chunk share a set, and no
+fewer for other patterns. Contracts, stored formats, node IDs, sockets,
+widgets and workflow bytes are unchanged. CPU without ComfyUI Core:
+2,279 passed, 384 skipped (Core-dependent) and one failure, the intermittent
+test_concurrent_hits_do_not_share_returned_tensor_or_corrupt_cache.
+Core's own MODEL patcher and LoRA loader were run by hand on CPU. Not run:
+Core's dynamic VRAM loader (CUDA only), tools/validate.ps1, live loading, a
+browser, any GPU generation. The time saved is not known.
+
 ## Encode before sampling — source update
 
 The V3.9 Sampler prepares the conditioning of every physical group it will

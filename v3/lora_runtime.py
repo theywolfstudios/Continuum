@@ -17,6 +17,7 @@ import hashlib
 import inspect
 import os
 import re
+import uuid
 from typing import Any
 
 from .lora_plan import (
@@ -24,6 +25,7 @@ from .lora_plan import (
     LoraPlanError,
     LoraSchedule,
     LoraUse,
+    canonical_json,
     compile_lora_schedule,
     lora_group_record,
     validate_lora_plan,
@@ -96,6 +98,24 @@ def _apply_lora(model: Any, lora: Any, strength: float, metadata: Any) -> tuple[
     after = getattr(patched, "patches", None) or {}
     changed = sum(1 for key in after if len(after[key]) != len(before.get(key, ())))
     return patched, changed
+
+
+def _name_patches_by_content(
+    model: Any, variant: Any, key: tuple[tuple[str, float], ...],
+) -> None:
+    """Give the same LoRAs on the same MODEL the same weight-patch identity.
+
+    Core stamps patched weights with a random id and loads and patches every
+    weight again when the next MODEL carries another one. A variant is rebuilt
+    on every Queue, so its first chunk always looked new, even when the last
+    chunk before it had left exactly those weights loaded. The id is derived
+    from the input MODEL's own id, so a reloaded or re-patched MODEL still
+    never matches. A LoRA that patched no weight leaves the id alone.
+    """
+
+    base = getattr(model, "patches_uuid", None)
+    if isinstance(base, uuid.UUID) and getattr(variant, "patches_uuid", base) != base:
+        variant.patches_uuid = uuid.uuid5(base, "h3_continuum.lora_plan:" + canonical_json(key))
 
 
 class LoraPlanRuntime:
@@ -184,6 +204,7 @@ class LoraPlanRuntime:
                 lora, metadata = self._files[use.lora_name]
                 variant, patched_keys = self._apply_lora(variant, lora, use.strength, metadata)
                 applied.append(f"{use.lora_name} @ {use.strength:g} ({patched_keys} keys)")
+            _name_patches_by_content(model, variant, key)
             self._variant = (model, key, variant)
             self._last_applied = applied
         self._applied[int(physical_group)] = list(self._last_applied)

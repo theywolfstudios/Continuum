@@ -1,5 +1,29 @@
 # Public development log
 
+## 2026-12-27 — A LoRA Plan's patch id
+
+Core stamps a MODEL's weight patches with a random `patches_uuid`, and marks
+every weight for loading when the next MODEL carries a different one. The
+LoRA Plan runtime lives for one Queue and builds its variants again on the
+next, so an identical variant always looked new.
+
+`v3/lora_runtime.py` now derives a variant's id with uuid5 from the input
+MODEL's own id and the ordered (file SHA-256, strength) pairs. Building on the
+input's id keeps a reloaded or differently patched MODEL from ever matching. A
+LoRA that patches no weight keeps the input's id, as Core leaves it.
+
+What it does not do: the number of reloads per Take is now the number of
+times the LoRA set changes, counting from the last chunk round to the first.
+A plan that switches between chunks pays for each switch. Core's bypass LoRA
+mode would avoid that, but it computes the LoRA beside the layer instead of in
+the weight, which changes the result, and it turns off the fused int8 path H3
+uses, so it was not used.
+
+Run by hand with Core's MODEL patcher, LoRA loader and `partially_load` on
+CPU: the loaded weights were compared with base + strength x LoRA at every
+sample through repeated Takes, a changed strength, an added LoRA, a swapped
+order and a file replaced under its old name.
+
 ## 2026-12-27 — Encode before sampling
 
 The first step of every chunk was slow on a 32 GB card. H3 (21 GB as int8)
