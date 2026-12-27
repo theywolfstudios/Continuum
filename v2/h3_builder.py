@@ -19,7 +19,12 @@ from ..temporal import audio_latent_t, video_latent_t
 
 _PROMPT_CACHE_ATTR = "_h3_continuum_prompt_conditioning_cache_v1"
 _PROMPT_CACHE_VERSION = 1
-_PROMPT_CACHE_MAX_ENTRIES = 16
+# One entry per chunk of the longest run.
+_PROMPT_CACHE_MAX_ENTRIES = 64
+# H3's encoder returns 5,120 float32 values per token, and a picture is one
+# token per 32x32 pixels, so a chunk with several large References can pass
+# 100 MB. Entries are the encoder's own output, kept unrounded.
+_PROMPT_CACHE_MAX_BYTES = 2 * 1024**3
 
 
 @dataclass(slots=True)
@@ -99,6 +104,16 @@ def _contains_cuda_tensor(value: Any) -> bool:
     return False
 
 
+def _tensor_bytes(value: Any) -> int:
+    if torch.is_tensor(value):
+        return int(value.numel()) * int(value.element_size())
+    if isinstance(value, dict):
+        return sum(_tensor_bytes(item) for item in value.values())
+    if isinstance(value, (list, tuple)):
+        return sum(_tensor_bytes(item) for item in value)
+    return 0
+
+
 def _prompt_cache_clip_state(clip: Any) -> tuple[str, Any] | None:
     """Return a conservative state key, or None for CLIP modes we do not cache."""
 
@@ -121,43 +136,32 @@ def _prompt_cache_clip_state(clip: Any) -> tuple[str, Any] | None:
     return str(patches_uuid), getattr(clip, "layer_idx", None)
 
 
-def encode_prompt_conditioning_cached(
+def encode_text_cached(
     clip: Any,
-    prompt: str,
+    key: tuple,
+    encode: Callable[[], list],
     *,
-    first_image: torch.Tensor | None,
-    last_image: torch.Tensor | None,
-    first_image_fingerprint: str,
-    last_image_fingerprint: str,
-    cache_enabled: bool,
+    run_keys: set | None = None,
     cache_event: Callable[[str], None] | None = None,
 ) -> list:
-    """V3.5-only bounded prompt cache; every unsafe state falls back to encode."""
+    """Return ``encode()``, or the result it gave earlier for the same key.
 
-    if not bool(cache_enabled):
-        return encode_prompt_conditioning(
-            clip,
-            prompt,
-            first_image=first_image,
-            last_image=last_image,
-        )
+    ``key`` must name everything ``encode`` hands the text encoder. Only the
+    encoder's own output may come from ``encode``: Reference latents are
+    attached by the caller afterwards and are never retained here.
+
+    ``run_keys`` collects the keys one Queue has used. Its entries are never
+    dropped to make room for its own later ones: a run that does not fit keeps
+    the part that does, instead of evicting each chunk before the next Take
+    reaches it. Every unsafe state falls back to ``encode``.
+    """
+
     state = _prompt_cache_clip_state(clip)
     if state is None:
-        result = encode_prompt_conditioning(
-            clip,
-            prompt,
-            first_image=first_image,
-            last_image=last_image,
-        )
+        result = encode()
         _cache_event(cache_event, "bypass_special_clip")
         return result
-    key = (
-        _PROMPT_CACHE_VERSION,
-        str(prompt),
-        str(first_image_fingerprint),
-        str(last_image_fingerprint),
-        state,
-    )
+    key = (_PROMPT_CACHE_VERSION, *key, state)
     try:
         cache = getattr(clip, _PROMPT_CACHE_ATTR, None)
         if cache is None:
@@ -169,36 +173,72 @@ def encode_prompt_conditioning_cached(
             cached = cache.pop(key)
             cache[key] = cached
             result = _clone_cached_conditioning(cached)
+            if run_keys is not None:
+                run_keys.add(key)
             _cache_event(cache_event, "hit")
             return result
     except Exception:
-        result = encode_prompt_conditioning(
-            clip,
-            prompt,
-            first_image=first_image,
-            last_image=last_image,
-        )
+        result = encode()
         _cache_event(cache_event, "bypass_cache_error")
         return result
 
-    result = encode_prompt_conditioning(
-        clip,
-        prompt,
-        first_image=first_image,
-        last_image=last_image,
-    )
+    result = encode()
     if _contains_cuda_tensor(result):
         _cache_event(cache_event, "bypass_cuda_output")
         return result
     try:
         cache[key] = _clone_cached_conditioning(result)
-        cache.move_to_end(key)
-        while len(cache) > _PROMPT_CACHE_MAX_ENTRIES:
-            cache.popitem(last=False)
+        kept = run_keys if run_keys is not None else ()
+        sizes = {name: _tensor_bytes(entry) for name, entry in cache.items()}
+        while (
+            len(cache) > _PROMPT_CACHE_MAX_ENTRIES
+            or sum(sizes[name] for name in cache) > _PROMPT_CACHE_MAX_BYTES
+        ):
+            # Oldest first. The new entry is last, so it goes only when
+            # everything older belongs to this run or nothing older is left.
+            del cache[next(name for name in cache if name not in kept)]
+        if key not in cache:
+            _cache_event(cache_event, "bypass_cache_full")
+            return result
+        if run_keys is not None:
+            run_keys.add(key)
         _cache_event(cache_event, "miss")
     except Exception:
         _cache_event(cache_event, "bypass_cache_error")
     return result
+
+
+def encode_prompt_conditioning_cached(
+    clip: Any,
+    prompt: str,
+    *,
+    first_image: torch.Tensor | None,
+    last_image: torch.Tensor | None,
+    first_image_fingerprint: str,
+    last_image_fingerprint: str,
+    cache_enabled: bool,
+    cache_event: Callable[[str], None] | None = None,
+    run_keys: set | None = None,
+) -> list:
+    """Reuse a prompt encoded with keyframe images only (no References)."""
+
+    def encode() -> list:
+        return encode_prompt_conditioning(
+            clip,
+            prompt,
+            first_image=first_image,
+            last_image=last_image,
+        )
+
+    if not bool(cache_enabled):
+        return encode()
+    return encode_text_cached(
+        clip,
+        (str(prompt), str(first_image_fingerprint), str(last_image_fingerprint)),
+        encode,
+        run_keys=run_keys,
+        cache_event=cache_event,
+    )
 
 
 def resize_h3_image(image: torch.Tensor, width: int, height: int, crop: str) -> torch.Tensor:
@@ -248,6 +288,7 @@ def encode_prompt_conditioning(
     last_image: torch.Tensor | None,
     reference_audio_assets=None,
     timeline_video_assets=None,
+    encode_text: Callable[[Callable[[], list]], list] | None = None,
 ) -> list:
     images = []
     if first_image is not None:
@@ -274,8 +315,12 @@ def encode_prompt_conditioning(
         tokenize_options = {
             "minimax_ref_items": ref_items
         }
-    tokens = clip.tokenize(str(prompt), **tokenize_options)
-    conditioning = clip.encode_from_tokens_scheduled(tokens)
+
+    def encode() -> list:
+        tokens = clip.tokenize(str(prompt), **tokenize_options)
+        return clip.encode_from_tokens_scheduled(tokens)
+
+    conditioning = encode() if encode_text is None else encode_text(encode)
     if reference_audio_assets is None and timeline_video_assets is None:
         return conditioning
     refs = []

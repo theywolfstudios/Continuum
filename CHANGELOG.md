@@ -1,5 +1,34 @@
 # Changelog
 
+## Unreleased — Text is encoded before sampling, and kept for the next Take
+
+- The V3.9 Sampler now encodes the prompt of every chunk it is about to
+  generate before the first one samples. It used to encode each chunk's
+  prompt right before that chunk, so on a card that cannot hold H3 and its
+  text encoder together the two were loaded in turn for every chunk.
+- The text encoder's results are kept in RAM and reused by a later Queue when
+  nothing the encoder is given has changed: another seed encodes nothing, and
+  a changed prompt or Reference Image encodes only the chunks it reaches.
+  This was limited to `Fixed` prompts without References; it now covers
+  List and Timeline prompts, Reference Images, Reference Audio, a repeated
+  Reference Video and the merged last pair. Reference latents are not part of
+  what is kept: they are attached new to every chunk.
+- The cache holds up to 64 chunks (was 16) and at most 2 GiB (was unbounded).
+  A run larger than that keeps the part that fits. It goes with the loaded
+  CLIP, and changing the CLIP or its LoRAs reuses nothing.
+- The generated result, node IDs, sockets, widgets, workflows, Sampling
+  Contract v6, Graph Contract v4, Run Storage and State/Session formats are
+  unchanged. `Follow Timeline` and the legacy Timeline Video input still
+  encode with each chunk. With `--gpu-only` results stay on the GPU, so they
+  are neither gathered nor kept.
+- The console says once per run how many samples were prepared, how long it
+  took and how many text encodes were reused. Set
+  `H3_CONTINUUM_ENCODE_PER_CHUNK=1` before starting ComfyUI for the previous
+  behavior.
+- Checked on CPU only, including with ComfyUI Core's own CLIP, H3 tokenizer
+  and H3 text encoder classes at a tiny random size. No GPU generation has
+  been run, and the time it saves has not been measured.
+
 ## Unreleased — Re-anchor (Experimental)
 
 - New node **H3 Continuum Re-anchor (Experimental)** and a V3.9 Sampler input

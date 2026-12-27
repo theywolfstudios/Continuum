@@ -5,6 +5,7 @@ from types import SimpleNamespace
 import pytest
 import torch
 
+from ComfyUI_H3_Continuum_Join.constants import MAX_CHUNKS
 from ComfyUI_H3_Continuum_Join.v2 import h3_builder
 
 
@@ -115,16 +116,33 @@ def test_special_clip_modes_bypass_cache(mutate):
     assert events == ["bypass_special_clip", "bypass_special_clip"]
 
 
-def test_lru_keeps_only_sixteen_entries_and_evicts_oldest():
+def test_lru_keeps_one_entry_per_chunk_of_the_longest_run_and_evicts_oldest():
+    limit = h3_builder._PROMPT_CACHE_MAX_ENTRIES
+    assert limit == MAX_CHUNKS
     clip = _Clip()
-    for index in range(17):
+    for index in range(limit + 1):
         _encode(clip, prompt=f"prompt-{index}")
     cache = getattr(clip, h3_builder._PROMPT_CACHE_ATTR)
-    assert len(cache) == 16
-    assert clip.calls == 17
+    assert len(cache) == limit
+    assert clip.calls == limit + 1
     _encode(clip, prompt="prompt-0")
-    assert clip.calls == 18
-    assert len(cache) == 16
+    assert clip.calls == limit + 2
+    assert len(cache) == limit
+
+
+def test_byte_limit_evicts_oldest_and_never_keeps_one_entry_over_it(monkeypatch):
+    clip, events = _Clip(), []
+    # one entry of this clip: two float32 of text and one pooled
+    monkeypatch.setattr(h3_builder, "_PROMPT_CACHE_MAX_BYTES", 2 * 12)
+    for prompt in ("a", "b", "c", "b", "c", "a"):
+        _encode(clip, prompt=prompt, events=events)
+    assert events == ["miss", "miss", "miss", "hit", "hit", "miss"]
+    assert len(getattr(clip, h3_builder._PROMPT_CACHE_ATTR)) == 2
+    monkeypatch.setattr(h3_builder, "_PROMPT_CACHE_MAX_BYTES", 11)
+    result = _encode(clip, prompt="d", events=events)
+    assert torch.equal(result[0][0], torch.tensor([[[1.0, 2.0]]]))
+    assert events[-1] == "bypass_cache_full"
+    assert len(getattr(clip, h3_builder._PROMPT_CACHE_ATTR)) == 0
 
 
 def test_cuda_conditioning_is_not_retained(monkeypatch):

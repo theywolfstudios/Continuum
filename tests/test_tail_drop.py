@@ -576,7 +576,7 @@ STUDIO = {
 }
 
 
-def _node_run(monkeypatch, *, first=False, last=False, **inputs):
+def _node_run(monkeypatch, *, first=False, last=False, clip=None, on_sample=None, **inputs):
     width, height = 96, 64
     samples = []
     fake_model = SimpleNamespace(
@@ -621,6 +621,8 @@ def _node_run(monkeypatch, *, first=False, last=False, **inputs):
         mask = latent.get("noise_mask")
         index = len(samples) + 1
         refs = kwargs["conditioning"][0][1].get("minimax_refs") or []
+        if on_sample is not None:
+            on_sample(kwargs["conditioning"])
         out_video = torch.full_like(video, float(index))
         out_audio = torch.full_like(audio, float(index))
         if mask is not None:
@@ -637,9 +639,10 @@ def _node_run(monkeypatch, *, first=False, last=False, **inputs):
     monkeypatch.setattr(sequence, "sample_chunk", sample_chunk)
     script = "\n\n".join(f"[Chunk {n}]\npart {n}" for n in range(1, 4))
     outputs = driving_nodes.H3ContinuumSamplerV39().run(
-        model=fake_model, clip=FakeClip(), video_vae=FakeVAE(), sampler=object(),
-        sigmas=torch.tensor([1.0, 0.0]), sequence_prompt=script,
-        first_frame=first_image, last_frame=last_image, **{**STUDIO, **inputs},
+        model=fake_model, clip=clip or FakeClip(), sampler=object(),
+        sigmas=torch.tensor([1.0, 0.0]),
+        first_frame=first_image, last_frame=last_image,
+        **{"video_vae": FakeVAE(), "sequence_prompt": script, **STUDIO, **inputs},
     )
     video_latents, audio_latents, plan, status, _, context = outputs["result"]
     return SimpleNamespace(

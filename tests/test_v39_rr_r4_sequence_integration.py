@@ -139,12 +139,15 @@ def _run(runtime, router, *, chunks=3, limit=None, first=None, last=None,
     )
 
 
-@pytest.mark.parametrize("mode,script,cached", [
+@pytest.mark.parametrize("per_chunk", [False, True])
+@pytest.mark.parametrize("mode,script,fixed", [
     (PROMPT_MODE_FIXED, "running", True),
     (PROMPT_MODE_TIMELINE, "[0-5s]\nrunning\n[5-10s]\nrunning", False),
     (PROMPT_MODE_LIST, '["running", "running"]', False),
 ])
-def test_r0_prompt_cache_is_fixed_only_and_keeps_sampling_contract(monkeypatch, mode, script, cached):
+def test_prompt_cache_serves_every_format_and_keeps_sampling_contract(monkeypatch, mode, script, fixed, per_chunk):
+    if per_chunk:
+        monkeypatch.setenv("H3_CONTINUUM_ENCODE_PER_CHUNK", "1")
     first = _image(0.1)
     runtime = _runtime(monkeypatch, first=first)
     runtime.clip.patcher = SimpleNamespace(patches_uuid="patch-a")
@@ -154,7 +157,8 @@ def test_r0_prompt_cache_is_fixed_only_and_keeps_sampling_contract(monkeypatch, 
         prompt_cache=True, prompt_mode=mode,
     )
     assert len(entries) == 2 and len(runtime.samples) == 2
-    assert len(runtime.clip.calls) == (1 if cached else 2)
+    # opted out, only Fixed reuses, as before the run was encoded ahead
+    assert len(runtime.clip.calls) == (1 if fixed or not per_chunk else 2)
     assert [item["prompt"] for item in runtime.samples] == ["running", "running"]
     assert [item["refs"] for item in runtime.samples] == [[], []]
     assert [entry["seed"] for entry in entries] == [entry["seed"] for entry in session["chunks"]]

@@ -10,6 +10,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 import hashlib
 import json
+import os
 import re
 import uuid
 from typing import Any
@@ -25,7 +26,12 @@ from ..reference import (
     prepare_reference_assets,
     resolve_reference_image_inputs,
 )
-from ..v2.h3_builder import encode_prompt_conditioning, encode_prompt_conditioning_cached
+from ..v2.h3_builder import (
+    _tensor_fingerprint,
+    encode_prompt_conditioning,
+    encode_prompt_conditioning_cached,
+    encode_text_cached,
+)
 from .reference_effective_plan import PictureMap, compile_group_picture_map
 from .reference_routing import (
     ALL_REFERENCE_SLOT_IDS,
@@ -37,6 +43,15 @@ from .reference_routing import (
 
 
 _REFERENCE_TAG = REFERENCE_TAG
+
+# Set to 1/true/yes/on to run the text encoder right before each chunk, as
+# before V3.9 encoded a run's chunks ahead of sampling. Read on every Queue.
+ENCODE_PER_CHUNK_ENV = "H3_CONTINUUM_ENCODE_PER_CHUNK"
+_TRUE_VALUES = frozenset({"1", "true", "yes", "on"})
+
+
+def encode_per_chunk_requested() -> bool:
+    return os.environ.get(ENCODE_PER_CHUNK_ENV, "").strip().lower() in _TRUE_VALUES
 
 
 class ReferenceRuntimeContractError(ValueError):
@@ -175,6 +190,9 @@ class ReferenceRoutingRuntime:
         self.accepted_chunks = 0
         self.observed_group_contracts: dict[int, dict[str, Any]] = {}
         self.group_warnings: dict[int, tuple[str, ...]] = {}
+        # Cached text encodes this Queue has used, and the last hashed video.
+        self._text_keys: set = set()
+        self._video_fingerprint: tuple[Any, tuple | None] = (None, None)
 
     def group_contract_for(self, physical_group: int) -> dict[str, Any]:
         group = int(physical_group)
@@ -248,6 +266,57 @@ class ReferenceRoutingRuntime:
                 return route
         raise ReferenceRuntimeContractError(f"unknown physical group {physical_group}")
 
+    def _video_item_fingerprint(self, video_assets: Any) -> tuple | None:
+        """Hash what the text encoder sees of a video, once per assets object."""
+
+        known, fingerprint = self._video_fingerprint
+        if known is not video_assets:
+            item = video_assets.item
+            data = item.get("data")
+            fingerprint = (
+                (_tensor_fingerprint(data), tuple(item.get("timestamps") or ()))
+                if set(item) <= {"type", "data", "timestamps"} and torch.is_tensor(data)
+                else None
+            )
+            self._video_fingerprint = (video_assets, fingerprint)
+        return fingerprint
+
+    def _text_key(
+        self,
+        prompt: str,
+        *,
+        image_hashes: tuple[str, ...],
+        first_image: torch.Tensor | None,
+        last_image: torch.Tensor | None,
+        first_frame_hash: str,
+        last_frame_hash: str,
+        reference_audio_assets: Any,
+        timeline_video_assets: Any,
+    ) -> tuple | None:
+        """Name everything the text encoder is given, or None when it cannot be."""
+
+        def keyframe(image, known):
+            if image is None:
+                return "none"
+            return str(known) if str(known) != "none" else _tensor_fingerprint(image)
+
+        video = None
+        if timeline_video_assets is not None:
+            video = self._video_item_fingerprint(timeline_video_assets)
+            if video is None:
+                return None
+        audio_count = 0
+        if reference_audio_assets is not None:
+            from ..reference_audio import reference_audio_asset_items
+            # The encoder is told only that a clip exists, never its sound.
+            audio_count = len(reference_audio_asset_items(reference_audio_assets))
+        return (
+            "reference_items_v1", str(prompt),
+            keyframe(first_image, first_frame_hash),
+            keyframe(last_image, last_frame_hash),
+            tuple(image_hashes), video, audio_count,
+        )
+
     def prepare_group(
         self,
         *,
@@ -296,7 +365,6 @@ class ReferenceRoutingRuntime:
         # V3.9 Sequence supplies both hashes; for an unsaved direct call only,
         # derive a truthful anchor from the exact image being presented.
         if expected_group_contract is None and self.storage_plan is None:
-            from ..v2.h3_builder import _tensor_fingerprint
             if first_image is not None and first_frame_hash == "none":
                 first_frame_hash = _tensor_fingerprint(first_image)
             if presented_last_image is not None and last_frame_hash == "none":
@@ -324,6 +392,25 @@ class ReferenceRoutingRuntime:
                     f"physical group {physical_group} Reference inputs changed after the "
                     "saved-run preflight; no VAE, Prompt, or Sampling was started"
                 )
+        encode_text = None
+        multimodal = reference_audio_assets is not None or timeline_video_assets is not None
+        if prompt_conditioning_cache and (assets is not None or multimodal):
+            text_key = self._text_key(
+                effective_prompt,
+                image_hashes=assets.image_hashes if assets is not None else (),
+                first_image=first_image,
+                last_image=presented_last_image,
+                first_frame_hash=first_frame_hash,
+                last_frame_hash=last_frame_hash,
+                reference_audio_assets=reference_audio_assets,
+                timeline_video_assets=timeline_video_assets,
+            )
+            if text_key is not None:
+                def encode_text(encode):
+                    return encode_text_cached(
+                        clip, text_key, encode,
+                        run_keys=self._text_keys, cache_event=prompt_cache_event,
+                    )
         if assets is not None:
             assets = (
                 encode_reference_latents_cached(video_vae, assets, cache_event=cache_event)
@@ -335,13 +422,10 @@ class ReferenceRoutingRuntime:
                 last_image=presented_last_image,
                 reference_audio_assets=reference_audio_assets,
                 timeline_video_assets=timeline_video_assets,
+                encode_text=encode_text,
             )
-        elif (prompt_conditioning_cache and not self.has_selected_references
-              and reference_audio_assets is None and timeline_video_assets is None
-              and terminal_prompt_policy is None):
-            # The Sequence caller enables this only for Fixed, reference-free
-            # runs. Reuse the V3.8 cache and its conservative CLIP guards; keep
-            # route/storage validation above and group metadata below intact.
+        elif prompt_conditioning_cache and not multimodal:
+            # The V3.8 entry for a prompt with keyframe images only.
             conditioning = encode_prompt_conditioning_cached(
                 clip, effective_prompt,
                 first_image=first_image,
@@ -351,6 +435,7 @@ class ReferenceRoutingRuntime:
                                         if presented_last_image is not None else "none"),
                 cache_enabled=True,
                 cache_event=prompt_cache_event,
+                run_keys=self._text_keys,
             )
         else:
             conditioning = encode_prompt_conditioning(
@@ -359,6 +444,7 @@ class ReferenceRoutingRuntime:
                 last_image=presented_last_image,
                 reference_audio_assets=reference_audio_assets,
                 timeline_video_assets=timeline_video_assets,
+                encode_text=encode_text,
             )
         existing = self.observed_group_contracts.get(int(physical_group))
         if existing is not None and existing != group_contract:

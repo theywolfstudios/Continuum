@@ -6,7 +6,7 @@ runs for every chunk without intermediate VAE decoding, and decoding/assembly
 happens after the sampling phase.
 """
 from __future__ import annotations
-import copy, hashlib, logging
+import copy, hashlib, logging, time
 from contextvars import ContextVar
 from typing import Any
 import torch
@@ -48,7 +48,7 @@ from ..version import PACKAGE_VERSION
 
 from .decoder import decode_sequence, decode_sequence_with_seam, enforce_total_frames
 from .context_diagnostics import ContextDiagnosticsTracker
-from .h3_builder import attach_keyframes, empty_h3_latent, encode_identity_latents, encode_prompt_conditioning, encode_prompt_conditioning_cached, prepare_identity_assets
+from .h3_builder import _contains_cuda_tensor, attach_keyframes, empty_h3_latent, encode_identity_latents, encode_prompt_conditioning, encode_prompt_conditioning_cached, prepare_identity_assets
 from .motion import choose_context_frames
 from .prompts import plan_chunk_durations, prompt_plan_report, validate_prompt_plan
 from .sampling import latent_from_cpu, latent_to_cpu, sample_chunk
@@ -210,6 +210,37 @@ def _prompt_cache_diagnostics(events):
         f"hits={hits}, misses={misses}, bypasses={bypasses}, "
         f"encode_calls={misses+bypasses}."
     )
+
+
+def _check_interrupted():
+    try:
+        from comfy.model_management import throw_exception_if_processing_interrupted
+    except ImportError:
+        return
+    throw_exception_if_processing_interrupted()
+
+
+def _prepare_groups_before_sampling(requests,prepare,cache_events):
+    """Prepare each requested physical group once, keyed by its number."""
+    prepared={}
+    started=time.perf_counter()
+    first_event=len(cache_events)
+    for request in requests:
+        # Sampling is where a cancel is normally heard, and none has begun.
+        _check_interrupted()
+        prepared[request[0]]=prepare(*request)
+        if _contains_cuda_tensor(prepared[request[0]][0]):
+            # Core keeps results on the GPU (--gpu-only): holding every group
+            # there would take VRAM from sampling, so the rest stay per group.
+            break
+    if len(requests)>1:
+        reused=sum(event=="hit" for event in cache_events[first_event:])
+        LOG.info(
+            "H3 Continuum prepared the conditioning of %d of %d samples before "
+            "sampling in %.1f s (%d text encodes reused).",
+            len(prepared),len(requests),time.perf_counter()-started,reused,
+        )
+    return prepared
 
 
 def _conditioning_cache(*,clip,prompts,assets,final_has_last_frame,reference_assets=None,reference_audio_assets=None,timeline_video_assets=None,prompt_conditioning_cache=False,prompt_cache_event=None):
@@ -578,6 +609,8 @@ def _run_runtime_internal(*,model:Any,clip:Any,video_vae:Any,audio_vae:Any,sampl
         raise SequenceRuntimeError(
             "max_new_physical_groups requires latent-only V3 execution"
         )
+    from ..v3.reference_runtime import encode_per_chunk_requested
+    encode_per_chunk=encode_per_chunk_requested()
     prompt_cache_events=[]
     reference_encode_cache_events=[]
     memory_collector=None
@@ -871,6 +904,33 @@ def _run_runtime_internal(*,model:Any,clip:Any,video_vae:Any,audio_vae:Any,sampl
 
     routing_warnings=[]
 
+    def prepare_routed_group(physical_group, group_prompt, *, include_last, video_assets, terminal_policy=None):
+        """One physical group's conditioning and routing warnings.
+
+        The prepared pictures are dropped here: a run may hold this for every
+        group at once, and sampling reads only the conditioning."""
+        reuse_text=bool(prompt_conditioning_cache and not following_video)
+        if encode_per_chunk:
+            reuse_text=bool(reuse_text and plan["mode"]==PROMPT_MODE_FIXED and terminal_policy is None and reference_audio_assets is None and video_assets is None and not _reference_routing_runtime.has_selected_references)
+        result=_reference_routing_runtime.prepare_group(
+            physical_group=int(physical_group), prompt=group_prompt,
+            clip=clip, video_vae=video_vae,
+            first_image=assets.first_image, last_image=assets.last_image,
+            include_last_image=bool(include_last),
+            reference_audio_assets=reference_audio_assets,
+            timeline_video_assets=video_assets,
+            reference_encode_cache=reference_encode_cache,
+            cache_event=reference_encode_cache_events.append,
+            prompt_conditioning_cache=reuse_text,
+            prompt_cache_event=prompt_cache_events.append,
+            expected_group_contract=(reference_storage_plan.group_for(int(physical_group))
+                                     if reference_storage_plan is not None else None),
+            first_frame_hash=assets.first_frame_hash,
+            last_frame_hash=assets.last_frame_hash,
+            terminal_prompt_policy=terminal_policy,
+        )
+        return result.conditioning, result.warnings
+
     def follow_group_cache(group_prompt, include_last, start_frame, net_frames, physical_group=None):
         # A new prompt-cache dict per physical interval prevents equal-prompt
         # chunks from accidentally reusing another interval's Qwen conditioning.
@@ -1072,6 +1132,29 @@ def _run_runtime_internal(*,model:Any,clip:Any,video_vae:Any,audio_vae:Any,sampl
             resolved_transport=continuation_transport,
         )
     new_physical_groups=0
+    # Encode every group this Queue will visit before the first one samples, so
+    # the text encoder and the sampled MODEL take turns once per run instead of
+    # once per chunk. Follow Timeline and Timeline Video read their own part of
+    # the source as the run advances, so those stay with their group.
+    prepared_groups={}
+    if _reference_routing_runtime is not None and not following_video and timeline_video_source is None and not encode_per_chunk:
+        group_requests=[(index+1,prompts[index],bool(last_frame is not None and index==chunks-1),None) for index in normal_indices]
+        if terminal_reused or terminal_merge_pending:
+            group_requests.append((chunks-1,terminal_prompt,True,terminal_prompt_policy))
+        if memory_collector is not None:
+            capture_memory(memory_collector, "start_phase", phase="conditioning")
+            capture_memory(memory_collector, "start_phase", phase="conditioning_prompt_clip")
+        prepared_groups=_prepare_groups_before_sampling(
+            group_requests,
+            lambda group,group_prompt,include_last,terminal_policy: prepare_routed_group(
+                group,group_prompt,include_last=include_last,
+                video_assets=reference_video_assets,terminal_policy=terminal_policy,
+            ),
+            prompt_cache_events,
+        )
+        if memory_collector is not None:
+            capture_memory(memory_collector, "finish_phase", phase="conditioning_prompt_clip")
+            capture_memory(memory_collector, "finish_phase", phase="conditioning")
     if memory_collector is not None:
         capture_memory(memory_collector, "finish_phase", phase="preparation")
     tail_drop_carry=None
@@ -1101,34 +1184,20 @@ def _run_runtime_internal(*,model:Any,clip:Any,video_vae:Any,audio_vae:Any,sampl
                 capture_memory(memory_collector, "finish_phase", phase="conditioning_prompt_clip")
                 capture_memory(memory_collector, "finish_phase", phase="conditioning")
         if _reference_routing_runtime is not None and not following_video:
-            group_result=_reference_routing_runtime.prepare_group(
-                physical_group=sequence_index+1, prompt=prompt,
-                clip=clip, video_vae=video_vae,
-                first_image=assets.first_image, last_image=assets.last_image,
-                include_last_image=bool(last_frame is not None and is_final),
-                reference_audio_assets=reference_audio_assets,
-                timeline_video_assets=timeline_video_assets,
-                reference_encode_cache=reference_encode_cache,
-                cache_event=reference_encode_cache_events.append,
-                prompt_conditioning_cache=bool(
-                    prompt_conditioning_cache and plan["mode"] == PROMPT_MODE_FIXED
-                ),
-                prompt_cache_event=prompt_cache_events.append,
-                expected_group_contract=(reference_storage_plan.group_for(sequence_index+1)
-                                         if reference_storage_plan is not None else None),
-                first_frame_hash=assets.first_frame_hash,
-                last_frame_hash=assets.last_frame_hash,
-                terminal_prompt_policy=None,
+            group_conditioning,group_warnings=prepared_groups.pop(sequence_index+1,None) or prepare_routed_group(
+                sequence_index+1, prompt,
+                include_last=bool(last_frame is not None and is_final),
+                video_assets=timeline_video_assets,
             )
             routing_warnings.extend(
                 f"RR-R4 Warning: group {sequence_index+1}: {warning}"
-                for warning in group_result.warnings
+                for warning in group_warnings
             )
             group_key=_conditioning_cache_key(
                 prompt, include_last=bool(last_frame is not None and is_final),
                 reference_assets=None,
             )
-            chunk_cache={group_key:group_result.conditioning}
+            chunk_cache={group_key:group_conditioning}
         if previous_state is None:
             include_chunk_last=bool(last_frame is not None and is_final)
             conditioning_key=_conditioning_cache_key(prompt,include_last=include_chunk_last,reference_assets=reference_assets)
@@ -1444,26 +1513,16 @@ def _run_runtime_internal(*,model:Any,clip:Any,video_vae:Any,audio_vae:Any,sampl
                 )
                 terminal_follow_slice=window.contract
                 sampling_reports.append(window.report())
-            group_result=_reference_routing_runtime.prepare_group(
-                physical_group=terminal_physical_group, prompt=prompt,
-                clip=clip, video_vae=video_vae,
-                first_image=assets.first_image, last_image=assets.last_image,
-                include_last_image=True,
-                reference_audio_assets=reference_audio_assets,
-                timeline_video_assets=terminal_video_assets,
-                reference_encode_cache=reference_encode_cache,
-                cache_event=reference_encode_cache_events.append,
-                expected_group_contract=(reference_storage_plan.group_for(terminal_physical_group)
-                                         if reference_storage_plan is not None else None),
-                first_frame_hash=assets.first_frame_hash,
-                last_frame_hash=assets.last_frame_hash,
-                terminal_prompt_policy=terminal_prompt_policy,
+            group_conditioning,group_warnings=prepared_groups.pop(terminal_physical_group,None) or prepare_routed_group(
+                terminal_physical_group, prompt, include_last=True,
+                video_assets=terminal_video_assets,
+                terminal_policy=terminal_prompt_policy,
             )
             routing_warnings.extend(
                 f"RR-R4 Warning: group {terminal_physical_group}: {warning}"
-                for warning in group_result.warnings
+                for warning in group_warnings
             )
-            terminal_cache={conditioning_key:group_result.conditioning}
+            terminal_cache={conditioning_key:group_conditioning}
         elif following_video:
             terminal_cache, terminal_follow_slice = follow_group_cache(
                 prompt, True, retained_frames,
