@@ -1,5 +1,56 @@
 # Public development log
 
+## 2026-12-29 — Generated Reference
+
+A long run drifts because every chunk continues from the one before it
+(Issue #13). One thing a workflow can do about that is give every chunk the
+video's own First Image again as a Reference Image: a picture that never
+went through the recursion. That needs a First Image. A run that opens on
+its prompt has nothing to hand its later chunks until its first chunk
+exists, and by then the Sampler is one node in the middle of its loop: no
+graph can wire a frame of chunk 1 into chunk 2 of the same node.
+
+So the Sampler does it. `v3/generated_reference.py` is the bundle, the
+route one execution resolves from it (a slot, and the chunks after the
+first that are given it), and `first_frame_image`, which decodes the first
+two latent steps of the first chunk, the smallest clip H3 has, and keeps
+the first frame as an ordinary `[1,H,W,3]` image. The first latent step is
+the first frame by itself on H3's 1, 4, 4, 4, 4 cycle; the second is
+decoded with it so the Video VAE is handed a length it is built for.
+
+The Reference routing runtime already prepares each physical group from the
+slots it is routed. It now knows one slot can be empty when the run starts
+and filled during it: `expect_generated` plans for it (it counts as
+connected for the conditioning mode and the per-chunk limit),
+`awaits_generated` names the groups that cannot be prepared yet, and
+`provide_generated` puts the frame in. A group routed the slot that is
+prepared before the frame exists is an error, not a silent encode without
+it.
+
+Since the encode moved ahead of sampling, every group's text is encoded
+before the first sample. The groups given the frame cannot be: their
+prompt's picture tokens and their Reference latents are the frame's. They
+are held back and encoded together right after the first sample, through
+the same `_prepare_groups_before_sampling`, so the text encoder takes one
+more turn in the run, not one a chunk. Groups not given it stay ahead.
+
+It is refused where a later Queue would reuse chunks tied to a picture it
+does not have: Run Storage, a Session, a State to continue from. The first
+sample itself is never routed the slot; the node strips chunk 1 from the
+selection, and First and Last Image on two 5-second chunks, which sample as
+one piece, fail the existing check for a merged pair whose two chunks
+disagree.
+
+What this does not show is whether it helps. The suite drives the real V3.9
+Sampler node on CPU with a studio's inputs and a Video VAE whose decode can
+be read, and proves which picture each sample was given, in which order
+text was encoded, and that a run without it is unchanged. It cannot say
+what H3 makes of its own first frame as a Reference Image, or whether two
+latent steps decode to the frame a full decode shows. It ships Experimental
+and off.
+
+Not run: tools/validate.ps1, live loading, a browser, any GPU generation.
+
 ## 2026-12-27 — A LoRA Plan's patch id
 
 Core stamps a MODEL's weight patches with a random `patches_uuid`, and marks

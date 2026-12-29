@@ -1,5 +1,30 @@
 # Public source status
 
+## Generated Reference (Experimental) — source update
+
+H3 Continuum Generated Reference (Experimental) feeds the V3.9 Sampler's
+`Generated Reference (Optional, Experimental)` input, appended after
+Re-anchor. On, once the run's first chunk has sampled, its first frame is
+decoded with the Video VAE (the chunk's first two latent steps, 5 frames,
+the first kept) and fills one of the nine original Reference Image slots
+(`Slot`, default 1) for the chunks named in `Chunks` (default `all`), never
+chunk 1 (`v3/generated_reference.py`). The routing runtime plans for that
+slot before its frame exists, counts it against the per-chunk limit, and
+fills it once (`v3/reference_runtime.py`: `expect_generated`,
+`provide_generated`). The groups routed that slot are held back from the
+encode ahead of sampling and encoded together right after the first sample
+(`v2/sequence.py`). A slot with an image connected, Run Storage, a Session
+or a State to continue from are refused before anything is encoded or
+sampled. Disconnected, off, on one chunk or with no later chunk selected,
+nothing changes and the Video VAE is not used for it; a run that uses it has
+its own Run identity. Public registration is seventeen nodes. CPU without
+ComfyUI Core: 2,313 passed, 384 skipped (Core-dependent), and one failed in
+the full run: the thread-timing test of the Reference encode cache
+(`test_concurrent_hits_do_not_share_returned_tensor_or_corrupt_cache`), which
+this change does not touch and which passed four of four when run by name.
+Not run: tools/validate.ps1, live loading, a browser, any GPU generation.
+Whether the frame helps a long run hold its look on a GPU is not known.
+
 ## LoRA Plan patch id — source update
 
 A LoRA Plan's patched MODEL now carries a weight-patch id derived from the

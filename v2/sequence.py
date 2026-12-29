@@ -650,6 +650,13 @@ def _run_runtime_internal(*,model:Any,clip:Any,video_vae:Any,audio_vae:Any,sampl
     from ..v3.re_anchor import ReAnchorRun, active_re_anchor, re_anchor_identity, re_anchor_joins
     re_anchor=active_re_anchor() if re_anchor_joins(chunks=int(chunks),has_initial_state=initial_state is not None)>0 else None
     re_anchor_run=ReAnchorRun(re_anchor) if re_anchor is not None else None
+    from ..v3.generated_reference import active_generated_reference, first_frame_image, generated_reference_identity, generated_reference_refusal
+    generated_reference=active_generated_reference() if _reference_routing_runtime is not None else None
+    if generated_reference is not None:
+        generated_reference_error=generated_reference_refusal(run_storage=storage_controller is not None,session=session is not None,initial_state=initial_state is not None,review=max_new_physical_groups is not None)
+        if generated_reference_error is not None: raise SequenceRuntimeError(generated_reference_error)
+        try: _reference_routing_runtime.expect_generated(generated_reference.slot_id)
+        except ValueError as exc: raise SequenceRuntimeError(f"Generated Reference: {exc}") from exc
     # Legacy workflow input only. Runtime compatibility is advisory in V3.4.
     strict_compatibility=False
     if width<=0 or height<=0 or width%32 or height%32: raise SequenceRuntimeError("width and height must be positive multiples of 32")
@@ -746,6 +753,7 @@ def _run_runtime_internal(*,model:Any,clip:Any,video_vae:Any,audio_vae:Any,sampl
     sequence_identity_hash=_continuation_transport_identity(sequence_identity_hash,continuation_transport)
     sequence_identity_hash=tail_drop_identity(sequence_identity_hash,tail_drop)
     sequence_identity_hash=re_anchor_identity(sequence_identity_hash,re_anchor)
+    sequence_identity_hash=generated_reference_identity(sequence_identity_hash,generated_reference)
     current_model_fingerprint=model_fingerprint(model,extra_wrapper_keys=("h3_continuum_join.apply_model.v1",))
     if storage_controller is not None:
         runtime_coordinator.assert_storage_session_compatible()
@@ -1136,11 +1144,17 @@ def _run_runtime_internal(*,model:Any,clip:Any,video_vae:Any,audio_vae:Any,sampl
     # the text encoder and the sampled MODEL take turns once per run instead of
     # once per chunk. Follow Timeline and Timeline Video read their own part of
     # the source as the run advances, so those stay with their group.
+    # Generated Reference: the groups given the run's own first frame cannot be
+    # encoded until that frame exists. They are held back here and encoded
+    # together right after the first sample.
+    deferred_group_requests=[]
     prepared_groups={}
     if _reference_routing_runtime is not None and not following_video and timeline_video_source is None and not encode_per_chunk:
         group_requests=[(index+1,prompts[index],bool(last_frame is not None and index==chunks-1),None) for index in normal_indices]
         if terminal_reused or terminal_merge_pending:
             group_requests.append((chunks-1,terminal_prompt,True,terminal_prompt_policy))
+        deferred_group_requests=[request for request in group_requests if _reference_routing_runtime.awaits_generated(request[0])]
+        if deferred_group_requests: group_requests=[request for request in group_requests if request not in deferred_group_requests]
         if memory_collector is not None:
             capture_memory(memory_collector, "start_phase", phase="conditioning")
             capture_memory(memory_collector, "start_phase", phase="conditioning_prompt_clip")
@@ -1450,6 +1464,16 @@ def _run_runtime_internal(*,model:Any,clip:Any,video_vae:Any,audio_vae:Any,sampl
         retained_frames+=int(chunk_plan["net_frames"])
         sampling_reports.append(f"chunk {sequence_index+1}/{chunks}: seed={seed}, frames={chunk_plan['total_frames']}, trim={chunk_plan['trim_frames']}, retained_total={retained_frames}, context={context_frames} ({reason}), motion={motion_score:.6f}, "+(f"interop=emitted actual_prefix={CONTINUUM_ACTUAL_PREFIX_STEPS} consumer=not_observable" if context_interop_emitted else "interop=not_emitted"))
         if _lora_plan_runtime is not None and _lora_plan_runtime.applied_report(sequence_index+1): sampling_reports.append(f"chunk {sequence_index+1}/{chunks}: "+_lora_plan_runtime.applied_report(sequence_index+1))
+        if generated_reference is not None and _reference_routing_runtime.generated_pending:
+            # Generated Reference: this is the run's first sample, so its first frame
+            # is the picture the later groups routed that slot are given.
+            from ..state import extract_av_streams
+            try: _reference_routing_runtime.provide_generated(first_frame_image(extract_av_streams(sampled)[0],video_vae=video_vae))
+            except ValueError as exc: raise SequenceRuntimeError(f"Generated Reference: {exc}") from exc
+            sampling_reports.append(f"chunk {sequence_index+1}/{chunks}: generated reference: its first frame is Reference Image {generated_reference.slot_id[1:]} (@{generated_reference.slot_id}) for chunks {generated_reference.selector}")
+            if deferred_group_requests:
+                prepared_groups.update(_prepare_groups_before_sampling(deferred_group_requests,lambda group,group_prompt,include_last,terminal_policy: prepare_routed_group(group,group_prompt,include_last=include_last,video_assets=reference_video_assets,terminal_policy=terminal_policy),prompt_cache_events))
+                deferred_group_requests=[]
         del sampled,latent,conditioning,chunk_model,chunk_cache
         if timeline_video_source is not None and timeline_video_assets is not None: del timeline_video_assets
         if memory_collector is not None:

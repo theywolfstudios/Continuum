@@ -176,6 +176,32 @@ The frames chunk 2 continues from (the end of chunk 1) are the anchor. From chun
 
 **Where it comes from.** The matching is this package's own Issue #13 R2.7 diagnostic, which corrected one join and helped some runs and not others. Re-anchor applies it at every join.
 
+## Give later chunks the frame the video opened on — Generated Reference (Experimental)
+
+**Status:** new on main and not GPU-tested. The runtime and the V3.9 Sampler node itself are covered by CPU tests; the node has not been checked in a browser, and no video has been generated with it. Try it on a new run before relying on it.
+
+A run that opens on a First Image can connect that same image to Reference Images V3.9, so every chunk is shown where the video began. A run that opens on its prompt alone has no such picture. **H3 Continuum Generated Reference (Experimental)** uses the first frame the run makes instead.
+
+1. Add the node (`MiniMax H3/Continuum/Input`).
+2. Turn `Generated Reference` on.
+3. Connect `generated_reference` to the V3.9 Sampler's `Generated Reference (Optional, Experimental)` input.
+4. Leave the Reference Image socket named by `Slot` empty on Reference Images V3.9.
+
+Once chunk 1 has sampled, its first frame is decoded with the Video VAE and becomes the Reference Image in `Slot` (1 is `@R1`) for the chunks listed in `Chunks`. From there it is a Reference Image like any other: it is sized by `Reference Size`, counts against the nine a chunk takes, and a prompt names it by its slot's `@R` tag. **Chunk 1 is never given it**, whatever `Chunks` says: the frame does not exist until that chunk has sampled.
+
+| Situation | What happens |
+|---|---|
+| `Generated Reference` is off, or the node is disconnected | The run is exactly the run without it. |
+| The run has one chunk, or `Chunks` reaches no chunk after the first | Nothing to give: the run is exactly the run without it. |
+| An image is connected to the socket named by `Slot` | Refused before anything samples. Empty that socket or choose another `Slot`. |
+| Other Reference Images are connected | They are routed as before. The generated frame takes its slot's place in the order. |
+| A First Image is connected | It still opens chunk 1. The generated frame is then a decoded copy of it as chunk 1 rendered it. |
+| First and Last Image on two 5-second chunks | The two chunks sample as one piece, so there is no later chunk: the run is refused. |
+| `Run Storage` is on | Refused before anything is encoded or sampled. It needs `Full Run` with `Run Storage` off. |
+| Tail Drop or Re-anchor is connected too | They apply as before. Tail Drop's cut is at a chunk's end; the frame is its first. |
+
+**Cost.** One Video VAE decode of 5 frames after chunk 1, and one more turn of the text encoder: the chunks given the frame are encoded together once it exists, not ahead of sampling with the rest. Where the text encoder has to displace the model, that turn is paid once in the run.
+
 ## Text is encoded before sampling and reused
 
 **Status:** new on main and not GPU-tested. The time it saves has not been measured.

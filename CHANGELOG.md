@@ -1,5 +1,46 @@
 # Changelog
 
+## Unreleased — Generated Reference (Experimental)
+
+- New node **H3 Continuum Generated Reference (Experimental)** and a V3.9
+  Sampler input `Generated Reference (Optional, Experimental)`, appended
+  after `Re-anchor`. A run that opens on a First Image can give that image to
+  its later chunks as a Reference Image. A run that opens on its prompt alone
+  had no such picture. With `Generated Reference` on, the first frame the run
+  makes (the first frame of chunk 1) is decoded with the Video VAE and used
+  as a Reference Image for the chunks after the first.
+- `Slot` (1-9, default 1) is the Reference Image slot the frame fills, named
+  in a prompt by that slot's `@R` tag. The socket of that slot on Reference
+  Images V3.9 must be empty; a connected image there is refused before
+  anything samples. `Chunks` (`all`, `off`, or a list such as `2,4-6`) is
+  which chunks are given it. Chunk 1 is left out whatever is written: the
+  frame does not exist until that chunk has sampled.
+- From there it is a Reference Image like any other: prepared at the
+  connected Reference Size, encoded, counted against the nine a chunk takes,
+  numbered in slot order among the chunk's pictures.
+- Cost: one Video VAE decode of the first chunk's first 5 frames, and one
+  more turn of the text encoder. The chunks given the frame cannot be encoded
+  ahead of sampling with the rest, so they are encoded together right after
+  the first chunk has sampled. Chunks not given it are encoded ahead as
+  before.
+- It needs a run that makes its own first chunk and keeps nothing between
+  Queues: `Full Run` with `Run Storage` off. With Run Storage on the Sampler
+  refuses before it encodes or samples. First and Last Image together on
+  two 5-second chunks sample as one piece, so there is no later chunk to
+  give it to and that run is refused too.
+- Disconnected, switched off, on a single chunk, or with a `Chunks` selection
+  that reaches no chunk after the first, a run is unchanged and the Video
+  VAE is not used for this. Sampling Contract v6, Graph Contract v4, Run
+  Storage and State/Session formats, existing node IDs, socket/widget order
+  and the shipped workflow files are unchanged; a run that uses it gets its
+  own Run identity. Public registration is now seventeen nodes. Package
+  version remains 3.10.3.
+- Checked on CPU only, with the real V3.9 Sampler node driven end to end.
+  Nothing has been generated with it on a GPU, and the node has not been
+  opened in a browser. Whether a chunk's own first frame is a useful
+  Reference Image, and whether the Video VAE decodes two latent steps to the
+  frame a full decode shows, are not known.
+
 ## Unreleased — LoRA Plan: one model reload fewer per Take
 
 - ComfyUI Core loads and patches every H3 weight again when the LoRA set of a

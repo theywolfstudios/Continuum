@@ -7,7 +7,7 @@ separate Reference storage contract.
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 import hashlib
 import json
 import os
@@ -193,6 +193,66 @@ class ReferenceRoutingRuntime:
         # Cached text encodes this Queue has used, and the last hashed video.
         self._text_keys: set = set()
         self._video_fingerprint: tuple[Any, tuple | None] = (None, None)
+        # Generated Reference (Experimental): a slot this run fills itself,
+        # from its first chunk. None on every run without that input.
+        self.generated_slot_id: str | None = None
+        self._generated_provided = False
+
+    def expect_generated(self, slot_id: str) -> None:
+        """Plan for ``slot_id`` to be filled once the first chunk exists."""
+
+        if slot_id not in REFERENCE_SLOT_IDS:
+            raise ReferenceRuntimeContractError(
+                f"a generated Reference needs one of the original slots, got {slot_id!r}"
+            )
+        if self.generated_slot_id is not None:
+            raise ReferenceRuntimeContractError("one run fills one generated Reference slot")
+        if slot_id in self.inputs.connected_source_slot_ids:
+            raise ReferenceRuntimeContractError(
+                f"{slot_id} has an image connected; a generated Reference needs it empty"
+            )
+        self.generated_slot_id = slot_id
+
+    @property
+    def generated_pending(self) -> bool:
+        """A generated Reference is planned and its frame does not exist yet."""
+
+        return self.generated_slot_id is not None and not self._generated_provided
+
+    @property
+    def planned_source_slot_ids(self) -> tuple[str, ...]:
+        """The connected slots, and the one this run will fill, in slot order."""
+
+        connected = self.inputs.connected_source_slot_ids
+        if not self.generated_pending:
+            return connected
+        planned = {*connected, self.generated_slot_id}
+        return tuple(slot_id for slot_id in ALL_REFERENCE_SLOT_IDS if slot_id in planned)
+
+    def awaits_generated(self, physical_group: int) -> bool:
+        """True while ``physical_group`` is routed a frame that is still to come."""
+
+        if not self.generated_pending:
+            return False
+        for route in self.schedule.physical_routes:
+            if route.physical_group == int(physical_group):
+                return self.generated_slot_id in (route.reference_slot_ids or ())
+        return False
+
+    def provide_generated(self, image: torch.Tensor) -> None:
+        """Fill the planned slot with the frame the run made."""
+
+        if not self.generated_pending:
+            raise ReferenceRuntimeContractError("no generated Reference is awaited")
+        if not torch.is_tensor(image) or image.ndim != 4 or int(image.shape[0]) != 1:
+            raise ReferenceRuntimeContractError(
+                "a generated Reference must be one [1,H,W,C] image"
+            )
+        index = ALL_REFERENCE_SLOT_IDS.index(self.generated_slot_id)
+        images = list(self.inputs.images)
+        images[index] = image
+        self.inputs = replace(self.inputs, images=tuple(images))
+        self._generated_provided = True
 
     def group_contract_for(self, physical_group: int) -> dict[str, Any]:
         group = int(physical_group)
@@ -214,7 +274,14 @@ class ReferenceRoutingRuntime:
             raise ReferenceRuntimeContractError(
                 "RR-R4 cannot select one Reference set for a conflicting terminal physical group"
             )
-        over_limit = reference_limit_issues(self.schedule, self.inputs.connected_source_slot_ids)
+        if self.generated_slot_id is not None:
+            first = min(self.schedule.physical_routes, key=lambda route: route.physical_group)
+            if self.generated_slot_id in (first.reference_slot_ids or ()):
+                raise ReferenceRuntimeContractError(
+                    f"{self.generated_slot_id} is this run's generated Reference, and "
+                    "the first sample is routed it before its frame exists"
+                )
+        over_limit = reference_limit_issues(self.schedule, self.planned_source_slot_ids)
         if over_limit:
             raise ReferenceRuntimeContractError(
                 "; ".join(issue.message for issue in over_limit)
@@ -225,7 +292,7 @@ class ReferenceRoutingRuntime:
 
     @property
     def has_selected_references(self) -> bool:
-        connected = set(self.inputs.connected_source_slot_ids)
+        connected = set(self.planned_source_slot_ids)
         return any(
             slot_id in connected
             for route in self.schedule.physical_routes
@@ -252,6 +319,8 @@ class ReferenceRoutingRuntime:
             "size_mode": self.inputs.size_mode,
             "output_size": (self.inputs.output_width, self.inputs.output_height),
         }
+        if self.generated_slot_id is not None:
+            payload["generated_slot_id"] = self.generated_slot_id
         return hashlib.sha256(
             json.dumps(payload, sort_keys=True, separators=(",", ":")).encode("utf-8")
         ).hexdigest()
@@ -340,6 +409,11 @@ class ReferenceRoutingRuntime:
     ) -> GroupReferenceConditioning:
         route = self._route(int(physical_group))
         requested = route.reference_slot_ids
+        if self.generated_pending and self.generated_slot_id in requested:
+            raise ReferenceRuntimeContractError(
+                f"physical group {physical_group} is routed the generated Reference "
+                f"{self.generated_slot_id} and was prepared before its frame existed"
+            )
         connected = set(self.inputs.connected_source_slot_ids)
         selected = tuple(slot_id for slot_id in requested if slot_id in connected)
         assets = self.inputs.prepare_selected(selected)

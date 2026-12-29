@@ -331,8 +331,8 @@ def test_sampler_input_is_appended_last_and_only_on_v39():
     new = driving_nodes.H3ContinuumSamplerV39.INPUT_TYPES()
     assert "tail_drop" not in old["optional"] and "tail_drop" not in old["required"]
     assert new["required"] == old["required"]
-    # Re-anchor was appended after the Tail Drop input.
-    assert list(new["optional"])[-2:] == ["tail_drop", "re_anchor"]
+    # Re-anchor, then Generated Reference, were appended after the Tail Drop input.
+    assert list(new["optional"])[-3:] == ["tail_drop", "re_anchor", "generated_reference"]
     assert new["optional"]["tail_drop"][0] == TAIL_DROP_TYPE
 
 
