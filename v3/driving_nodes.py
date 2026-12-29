@@ -903,10 +903,19 @@ class H3ContinuumSamplerV39(H3ContinuumSamplerV38):
              "tooltip": "Connect H3 Continuum Re-anchor to pull each join's carried frames back "
                         "toward the look of the first chunk, against colour and contrast drift."},
         )
+        # Appended after re_anchor for the same reason. Disconnected, or
+        # switched off, runs exactly as without this input.
+        from .generated_reference import GENERATED_REFERENCE_TYPE
+        optional["generated_reference"] = (
+            GENERATED_REFERENCE_TYPE,
+            {"display_name": "Generated Reference (Optional, Experimental)",
+             "tooltip": "Connect H3 Continuum Generated Reference to give the chunks after the first "
+                        "the first frame the run makes, as a Reference Image. Needs Run Storage off."},
+        )
         schema["optional"] = optional
         return schema
 
-    def run(self, reference_images=None, lora_plan=None, chunk_timings=None, tail_drop=None, re_anchor=None, **kwargs):
+    def run(self, reference_images=None, lora_plan=None, chunk_timings=None, tail_drop=None, re_anchor=None, generated_reference=None, **kwargs):
         # The public V3.9 schema owns a single Reference input. Stale API
         # keys must not create a second route around that input.
         for name in (
@@ -921,11 +930,20 @@ class H3ContinuumSamplerV39(H3ContinuumSamplerV38):
         kwargs.update({f"reference_image_{index}": image
                        for index, image in enumerate(direct, start=1)})
         kwargs["image_references"] = extra
+        # Generated Reference: an empty slot the run fills from its own first
+        # chunk is routed like a connected one. None when it asks for nothing.
+        from .generated_reference import generated_reference_scope, route_generated_reference
+        generated_route = route_generated_reference(
+            generated_reference, images=(*direct, *extra.images),
+            chunks=int(kwargs.get("chunks", 3)),
+        )
+        if generated_route is not None:
+            selectors = {**selectors, generated_route.slot_id: generated_route.selector}
         from .chunk_timings import chunk_timings_scope
         from .lora_runtime import lora_plan_scope, make_lora_plan_runtime
         from .re_anchor import re_anchor_scope
         from .tail_drop import tail_drop_scope
-        with chunk_timings_scope(chunk_timings), lora_plan_scope(make_lora_plan_runtime(lora_plan)), tail_drop_scope(tail_drop), re_anchor_scope(re_anchor):
+        with chunk_timings_scope(chunk_timings), lora_plan_scope(make_lora_plan_runtime(lora_plan)), tail_drop_scope(tail_drop), re_anchor_scope(re_anchor), generated_reference_scope(generated_route):
             outputs = super().run(_reference_routing_settings=selectors, **kwargs)
         if not isinstance(outputs, tuple) or len(outputs) < 4:
             return outputs

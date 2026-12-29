@@ -25,6 +25,7 @@ EXPECTED_PUBLIC_NODE_DISPLAY_NAMES = {
     "H3ContinuumChunkTimings": "H3 Continuum Chunk Timings (Experimental)",
     "H3ContinuumTailDrop": "H3 Continuum Tail Drop (Experimental)",
     "H3ContinuumReAnchor": "H3 Continuum Re-anchor (Experimental)",
+    "H3ContinuumGeneratedReference": "H3 Continuum Generated Reference (Experimental)",
 }
 
 

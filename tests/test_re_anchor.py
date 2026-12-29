@@ -362,7 +362,8 @@ def test_sampler_input_is_appended_last_and_only_on_v39():
     new = driving_nodes.H3ContinuumSamplerV39.INPUT_TYPES()
     assert "re_anchor" not in old["optional"] and "re_anchor" not in old["required"]
     assert new["required"] == old["required"]
-    assert list(new["optional"])[-1] == "re_anchor"
+    # Generated Reference was appended after the Re-anchor input.
+    assert list(new["optional"])[-2:] == ["re_anchor", "generated_reference"]
     assert new["optional"]["re_anchor"][0] == RE_ANCHOR_TYPE
 
 
