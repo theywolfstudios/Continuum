@@ -1,5 +1,33 @@
 # Changelog
 
+## Unreleased — Keyframes (Experimental)
+
+- New node **H3 Continuum Keyframe (Experimental)** and a V3.9 Sampler input
+  `Keyframes (Optional, Experimental)`, appended after `Generated Reference`.
+  Each node pins one image to one frame of the finished video
+  (`Absolute Frame (24 fps)`); chained, they pin several. This is ComfyUI's
+  own MiniMax H3 Multiframe (chained `Add Guide for MiniMax H3` nodes) for a
+  run of many chunks: only the sampling group that makes a frame is given its
+  image, at Core's frame index inside that group, First and Last Image and a
+  merged last pair included.
+- It works with Tail Drop. The frames Tail Drop cuts are at a chunk's end and
+  a keyframe is counted from its start against the frames the chunk keeps, so
+  none lands on a cut frame. The V3.7 single Still Image Guide input is
+  unchanged and is still refused beside Tail Drop.
+- Refused before anything is encoded: two keyframes on one frame, one on the
+  First Image's frame 0 or the last visible frame of a run with a Last Image,
+  and one past the end of the video.
+- The images are not shown to the text encoder. Say in the prompt what is
+  seen at that moment; Core's anchors are hard ones, and an image the words
+  do not lead up to can arrive as an abrupt change.
+- Disconnected, a run is unchanged. A run with keyframes gets its own Run
+  identity. Sampling Contract v6, Graph Contract v4, existing node IDs,
+  socket/widget order and the shipped workflow files are unchanged. Public
+  registration is now eighteen nodes. Package version remains 3.10.3.
+- Checked on CPU only, with the real V3.9 Sampler node driven end to end.
+  Nothing has been generated with it on a GPU, and the node has not been
+  opened in a browser.
+
 ## Unreleased — Generated Reference (Experimental)
 
 - New node **H3 Continuum Generated Reference (Experimental)** and a V3.9

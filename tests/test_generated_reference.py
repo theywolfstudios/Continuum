@@ -338,7 +338,8 @@ def test_sampler_input_is_appended_last_and_only_on_v39():
     assert "generated_reference" not in old["optional"]
     assert "generated_reference" not in old["required"]
     assert new["required"] == old["required"]
-    assert list(new["optional"])[-1] == "generated_reference"
+    # Keyframes was appended after the Generated Reference input.
+    assert list(new["optional"])[-2:] == ["generated_reference", "keyframes"]
     assert new["optional"]["generated_reference"][0] == GENERATED_REFERENCE_TYPE
 
 

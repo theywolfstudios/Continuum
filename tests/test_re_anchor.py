@@ -363,7 +363,7 @@ def test_sampler_input_is_appended_last_and_only_on_v39():
     assert "re_anchor" not in old["optional"] and "re_anchor" not in old["required"]
     assert new["required"] == old["required"]
     # Generated Reference was appended after the Re-anchor input.
-    assert list(new["optional"])[-2:] == ["re_anchor", "generated_reference"]
+    assert list(new["optional"])[-3:] == ["re_anchor", "generated_reference", "keyframes"]
     assert new["optional"]["re_anchor"][0] == RE_ANCHOR_TYPE
 
 

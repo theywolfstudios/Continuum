@@ -660,6 +660,9 @@ def _run_runtime_internal(*,model:Any,clip:Any,video_vae:Any,audio_vae:Any,sampl
     # Legacy workflow input only. Runtime compatibility is advisory in V3.4.
     strict_compatibility=False
     if width<=0 or height<=0 or width%32 or height%32: raise SequenceRuntimeError("width and height must be positive multiples of 32")
+    from ..v3.keyframes import KeyframesError, active_keyframes, make_keyframes_run
+    try: keyframes_run=make_keyframes_run(active_keyframes(),width=width,height=height,target_frames=visible_target_frames,first_image=first_frame is not None,last_image=last_frame is not None,still_image_guide=None if guide_source is None else guide_source.absolute_frame)
+    except KeyframesError as exc: raise SequenceRuntimeError(str(exc)) from exc
     if diagnostics_mode not in DIAGNOSTICS_OPTIONS: raise SequenceRuntimeError(f"unknown diagnostics mode: {diagnostics_mode!r}")
     if seam_correction not in SEAM_CORRECTION_OPTIONS: raise SequenceRuntimeError(f"unknown seam correction mode: {seam_correction!r}")
     if not 0<=int(reroll_from_chunk)<=chunks: raise SequenceRuntimeError("reroll_from_chunk must be 0 or a valid one-based chunk index")
@@ -748,6 +751,7 @@ def _run_runtime_internal(*,model:Any,clip:Any,video_vae:Any,audio_vae:Any,sampl
     sequence_identity_hash=combine_reference_video_identity(sequence_identity_hash,reference_video_source)
     sequence_identity_hash=combine_timeline_video_identity(sequence_identity_hash,timeline_video_source)
     sequence_identity_hash=combine_guide_identity(sequence_identity_hash,guide_source)
+    if keyframes_run is not None: sequence_identity_hash=keyframes_run.identity(sequence_identity_hash)
     if multi_chunk_flf:
         sequence_identity_hash=_flf_contract_identity(sequence_identity_hash)
     sequence_identity_hash=_continuation_transport_identity(sequence_identity_hash,continuation_transport)
@@ -853,6 +857,7 @@ def _run_runtime_internal(*,model:Any,clip:Any,video_vae:Any,audio_vae:Any,sampl
             f"{guide_source.absolute_frame}; mode={guide_source.contract['mode']}; "
             f"schema={guide_source.contract['schema_version']}.",
         )
+    if keyframes_run is not None: reuse_notes.insert(0,f"Keyframes: {len(keyframes_run.sources)} at absolute frames {', '.join(str(source.absolute_frame) for source in keyframes_run.sources)}.")
     if session is not None:
         old_fingerprint=str(session.get("model_fingerprint",""))
         if old_fingerprint and old_fingerprint!=current_model_fingerprint: reuse_notes.append("model/accelerator fingerprint differs from the saved session; accepted chunks were kept")
@@ -1002,6 +1007,7 @@ def _run_runtime_internal(*,model:Any,clip:Any,video_vae:Any,audio_vae:Any,sampl
             capture_memory(memory_collector, "start_phase", phase="conditioning_identity_video_vae")
         assets=encode_identity_latents(video_vae,assets)
         guide_assets=encode_still_image_guide(video_vae,guide_source)
+        if keyframes_run is not None: keyframes_run.encode(video_vae)
         if memory_collector is not None:
             capture_memory(memory_collector, "finish_phase", phase="conditioning_identity_video_vae")
         if reference_assets is not None:
@@ -1328,6 +1334,18 @@ def _run_runtime_internal(*,model:Any,clip:Any,video_vae:Any,audio_vae:Any,sampl
                 f"{guide_target['context_prefix_frames']}, resolved_frame_index="
                 f"{guide_target['resolved_frame_index']}"
             )
+        group_keyframes=None
+        if keyframes_run is not None:
+            group_keyframes=keyframes_run.for_group(
+                physical_group_index=sequence_index,
+                logical_chunks=(sequence_index+1,),
+                global_visible_start=retained_frames,
+                natural_visible_stop=retained_frames+int(chunk_plan["net_frames"]),
+                context_prefix_frames=int(chunk_plan["trim_frames"]),
+                physical_frames=int(chunk_plan["total_frames"]),
+                terminal_merged=False,
+            )
+            conditioning=group_keyframes.attach(conditioning); sampling_reports.extend(group_keyframes.reports)
         driving_audio_latent=slice_driving_audio_latent(driving_audio_assets,cumulative_retained_before=retained_frames,total_frames=int(chunk_plan["total_frames"]),trim_frames=int(chunk_plan["trim_frames"]),fps=FPS)
         conditioning=attach_driving_audio(conditioning,driving_audio_latent)
         clone_kwargs={"strict":bool(strict_compatibility),"debug":bool(debug),"chunk_index":clip_index,"context_frames":context_frames if context_interop_emitted else None}
@@ -1347,6 +1365,7 @@ def _run_runtime_internal(*,model:Any,clip:Any,video_vae:Any,audio_vae:Any,sampl
                 # connected, and a Second Pass refines the frames a chunk keeps. Record
                 # the chunk as it is accepted: the capture of the run without Tail Drop.
                 refine_conditioning=attach_keyframes(chunk_cache[conditioning_key],frame_count=int(chunk_plan["total_frames"]),first_latent=chunk_assets.first_latent if previous_state is None else None,last_latent=None)
+                if group_keyframes is not None: refine_conditioning=group_keyframes.attach(refine_conditioning)
                 refine_shape=(*refine_shape[:2],video_latent_t(int(chunk_plan["total_frames"])),*refine_shape[3:])
             refine_groups.append(make_refine_group(
                 conditioning=refine_conditioning,
@@ -1370,7 +1389,10 @@ def _run_runtime_internal(*,model:Any,clip:Any,video_vae:Any,audio_vae:Any,sampl
                     }
                     if guide_target is not None and guide_assets is not None
                     else None
-                ),
+                ) if group_keyframes is None else {
+                    **({int(guide_target["resolved_frame_index"]): guide_assets.source.source_image} if guide_target is not None and guide_assets is not None else {}),
+                    **group_keyframes.images,
+                },
                 reference_routing_group_contract=(
                     _reference_routing_runtime.group_contract_for(sequence_index + 1)
                     if _reference_routing_runtime is not None else None
@@ -1650,6 +1672,20 @@ def _run_runtime_internal(*,model:Any,clip:Any,video_vae:Any,audio_vae:Any,sampl
                 f"{guide_target['context_prefix_frames']}, resolved_frame_index="
                 f"{guide_target['resolved_frame_index']}, terminal_merged=true"
             )
+        group_keyframes=None
+        if keyframes_run is not None:
+            group_keyframes=keyframes_run.for_group(
+                physical_group_index=terminal_physical_group-1,
+                logical_chunks=terminal_logical_chunks,
+                global_visible_start=retained_frames,
+                natural_visible_stop=(
+                    retained_frames+physical_frames-physical_context_frames
+                ),
+                context_prefix_frames=physical_context_frames,
+                physical_frames=physical_frames,
+                terminal_merged=True,
+            )
+            conditioning=group_keyframes.attach(conditioning); sampling_reports.extend(group_keyframes.reports)
         driving_audio_latent=slice_driving_audio_latent(driving_audio_assets,cumulative_retained_before=retained_frames,total_frames=physical_frames,trim_frames=physical_context_frames,fps=FPS)
         conditioning=attach_driving_audio(conditioning,driving_audio_latent)
         if not terminal_reused:
@@ -1705,7 +1741,10 @@ def _run_runtime_internal(*,model:Any,clip:Any,video_vae:Any,audio_vae:Any,sampl
                     }
                     if guide_target is not None and guide_assets is not None
                     else None
-                ),
+                ) if group_keyframes is None else {
+                    **({int(guide_target["resolved_frame_index"]): guide_assets.source.source_image} if guide_target is not None and guide_assets is not None else {}),
+                    **group_keyframes.images,
+                },
                 reference_routing_group_contract=(
                     _reference_routing_runtime.group_contract_for(terminal_physical_group)
                     if _reference_routing_runtime is not None else None
@@ -1886,6 +1925,7 @@ def _run_runtime_internal(*,model:Any,clip:Any,video_vae:Any,audio_vae:Any,sampl
         if reference_video_source is not None: settings["reference_video_contract"]=reference_video_source.contract
         if timeline_video_source is not None: settings["timeline_video_contract"]=timeline_video_source.contract
         if guide_source is not None: settings["guide_contract"]=dict(guide_source.contract)
+        if keyframes_run is not None: settings["keyframes_contract"]=keyframes_run.contract
         if reference_storage_plan is not None: settings["reference_routing_v1"]=routed_session_settings
         if chunk_durations is not None: settings["chunk_durations"]=list(chunk_durations)
         new_session=make_session(chunks=entries,width=width,height=height,chunk_seconds=chunk_seconds,identity_hash=sequence_identity_hash,model_fingerprint_value=current_model_fingerprint,parent_session_id=parent_id,reroll_from_chunk=int(reroll_from_chunk),settings=settings)
@@ -1947,6 +1987,7 @@ def _run_runtime_internal(*,model:Any,clip:Any,video_vae:Any,audio_vae:Any,sampl
     if multi_chunk_flf: settings["flf_execution"]=FLF_STRATEGY
     if continuation_transport!=REFERENCE_CONTEXT_V1: settings["continuation_transport"]=continuation_transport
     if guide_source is not None: settings["guide_contract"]=dict(guide_source.contract)
+    if keyframes_run is not None: settings["keyframes_contract"]=keyframes_run.contract
     if reference_storage_plan is not None: settings["reference_routing_v1"]=routed_session_settings
     if chunk_durations is not None: settings["chunk_durations"]=list(chunk_durations)
     new_session=make_session(chunks=entries,width=width,height=height,chunk_seconds=chunk_seconds,identity_hash=sequence_identity_hash,model_fingerprint_value=current_model_fingerprint,parent_session_id=parent_id,reroll_from_chunk=int(reroll_from_chunk),settings=settings)

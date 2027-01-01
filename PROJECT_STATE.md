@@ -1,5 +1,18 @@
 # Public source status
 
+## Keyframes (Experimental) — source update
+
+H3 Continuum Keyframe (Experimental) pins one image to one absolute frame of
+the finished video and chains; the V3.9 Sampler takes the chain as
+`Keyframes (Optional, Experimental)`, appended after Generated Reference.
+`v3/keyframes.py` checks every frame against the run, encodes each image once
+and hands it to the physical group that makes its frame, through the V3.7
+guide arithmetic (`guide_timeline.py`). Tail Drop may be on; the refine
+capture of a cut chunk carries its images at the kept frames. Disconnected,
+nothing changes. Public registration is eighteen nodes. CPU without ComfyUI
+Core only. Not run: tools/validate.ps1, live loading, a browser, any GPU
+generation.
+
 ## Generated Reference (Experimental) — source update
 
 H3 Continuum Generated Reference (Experimental) feeds the V3.9 Sampler's
