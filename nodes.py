@@ -477,6 +477,10 @@ from .v3.generated_reference_nodes import H3ContinuumGeneratedReference
 
 NODE_CLASS_MAPPINGS["H3ContinuumGeneratedReference"] = H3ContinuumGeneratedReference
 
+from .v3.keyframes_nodes import H3ContinuumKeyframe
+
+NODE_CLASS_MAPPINGS["H3ContinuumKeyframe"] = H3ContinuumKeyframe
+
 # V3.8 exports only its audited launch surface. The imports and merged mappings
 # above intentionally stay in place because the V3.8 implementation still
 # inherits and reuses historical modules internally.
@@ -498,6 +502,7 @@ _PUBLIC_NODE_DISPLAY_NAMES = {
     "H3ContinuumTailDrop": "H3 Continuum Tail Drop (Experimental)",
     "H3ContinuumReAnchor": "H3 Continuum Re-anchor (Experimental)",
     "H3ContinuumGeneratedReference": "H3 Continuum Generated Reference (Experimental)",
+    "H3ContinuumKeyframe": "H3 Continuum Keyframe (Experimental)",
 }
 NODE_CLASS_MAPPINGS = {
     node_id: NODE_CLASS_MAPPINGS[node_id]

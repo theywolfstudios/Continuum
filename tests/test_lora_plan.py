@@ -518,14 +518,14 @@ def test_sampler_input_is_appended_last_and_only_on_v39():
     assert new["required"] == old["required"]
     # Chunk Timings, Tail Drop, Re-anchor, then Generated Reference, were appended
     # after the LoRA Plan input.
-    assert list(new["optional"])[-5:] == [
-        "lora_plan", "chunk_timings", "tail_drop", "re_anchor", "generated_reference",
+    assert list(new["optional"])[-6:] == [
+        "lora_plan", "chunk_timings", "tail_drop", "re_anchor", "generated_reference", "keyframes",
     ]
     assert new["optional"]["lora_plan"][0] == LORA_PLAN_TYPE
     without = [name for name in new["optional"]
                if name not in ("lora_plan", "chunk_timings", "tail_drop", "re_anchor",
-                               "generated_reference")]
-    assert without == list(new["optional"])[:-5]
+                               "generated_reference", "keyframes")]
+    assert without == list(new["optional"])[:-6]
 
 
 def test_sampler_scopes_the_plan_and_does_not_forward_it(monkeypatch):

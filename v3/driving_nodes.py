@@ -912,10 +912,19 @@ class H3ContinuumSamplerV39(H3ContinuumSamplerV38):
              "tooltip": "Connect H3 Continuum Generated Reference to give the chunks after the first "
                         "the first frame the run makes, as a Reference Image. Needs Run Storage off."},
         )
+        # Appended after generated_reference for the same reason. Disconnected,
+        # a run is exactly the run without this input.
+        from .keyframes import KEYFRAMES_TYPE
+        optional["keyframes"] = (
+            KEYFRAMES_TYPE,
+            {"display_name": "Keyframes (Optional, Experimental)",
+             "tooltip": "Connect H3 Continuum Keyframe to pin images to moments of the finished video. "
+                        "Chain several to pin several."},
+        )
         schema["optional"] = optional
         return schema
 
-    def run(self, reference_images=None, lora_plan=None, chunk_timings=None, tail_drop=None, re_anchor=None, generated_reference=None, **kwargs):
+    def run(self, reference_images=None, lora_plan=None, chunk_timings=None, tail_drop=None, re_anchor=None, generated_reference=None, keyframes=None, **kwargs):
         # The public V3.9 schema owns a single Reference input. Stale API
         # keys must not create a second route around that input.
         for name in (
@@ -940,10 +949,11 @@ class H3ContinuumSamplerV39(H3ContinuumSamplerV38):
         if generated_route is not None:
             selectors = {**selectors, generated_route.slot_id: generated_route.selector}
         from .chunk_timings import chunk_timings_scope
+        from .keyframes import keyframes_scope
         from .lora_runtime import lora_plan_scope, make_lora_plan_runtime
         from .re_anchor import re_anchor_scope
         from .tail_drop import tail_drop_scope
-        with chunk_timings_scope(chunk_timings), lora_plan_scope(make_lora_plan_runtime(lora_plan)), tail_drop_scope(tail_drop), re_anchor_scope(re_anchor), generated_reference_scope(generated_route):
+        with chunk_timings_scope(chunk_timings), lora_plan_scope(make_lora_plan_runtime(lora_plan)), tail_drop_scope(tail_drop), re_anchor_scope(re_anchor), generated_reference_scope(generated_route), keyframes_scope(keyframes):
             outputs = super().run(_reference_routing_settings=selectors, **kwargs)
         if not isinstance(outputs, tuple) or len(outputs) < 4:
             return outputs

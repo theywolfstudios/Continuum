@@ -202,6 +202,27 @@ Once chunk 1 has sampled, its first frame is decoded with the Video VAE and beco
 
 **Cost.** One Video VAE decode of 5 frames after chunk 1, and one more turn of the text encoder: the chunks given the frame are encoded together once it exists, not ahead of sampling with the rest. Where the text encoder has to displace the model, that turn is paid once in the run.
 
+## Pin images to moments — Keyframes (Experimental)
+
+**Status:** new on main and not GPU-tested. The runtime and the V3.9 Sampler node itself are covered by CPU tests; the node has not been checked in a browser, and no video has been generated with it.
+
+**H3 Continuum Keyframe (Experimental)** makes the video pass through an image at a moment you choose, like ComfyUI's MiniMax H3 Multiframe workflow, but across every chunk of a run.
+
+1. Add the node (`MiniMax H3/Continuum/Input`) and connect one image.
+2. Set `Absolute Frame (24 fps)`: seconds into the finished video x 24.
+3. For another moment, add another node and connect the first to its `Keyframes (Optional)` input.
+4. Connect the last node to the V3.9 Sampler's `Keyframes (Optional, Experimental)` input.
+
+Write what is seen at that moment into the prompt of that chunk. The image is not shown to the text encoder, and one the words do not lead up to can arrive as an abrupt change.
+
+| Situation | What happens |
+|---|---|
+| Disconnected | The run is exactly the run without it. |
+| Two keyframes on one frame, or one past the end | Refused before anything samples. |
+| A keyframe on frame 0 with a First Image, or on the last frame with a Last Image | Refused: that frame already has an image. |
+| The moment is near the start of a chunk | Chunks end on H3's own frame grid, so the first few frames of a chunk's time can be made by the chunk before. The keyframe goes to whichever makes its frame. |
+| Tail Drop is connected | Both apply. A keyframe never lands on a frame Tail Drop cuts. |
+
 ## Text is encoded before sampling and reused
 
 **Status:** new on main and not GPU-tested. The time it saves has not been measured.

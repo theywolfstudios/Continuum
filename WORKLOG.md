@@ -1,5 +1,30 @@
 # Public development log
 
+## 2027-01-01 — Keyframes
+
+ComfyUI documents "MiniMax H3 Multiframe": chained Add Guide nodes, each
+pinning a still to a frame index of one clip. A Continuum run is many clips
+inside one Sampler, so a graph cannot wire Core's node to the clip that owns
+a moment. The V3.7 Still Image Guide already solved that for one still
+(`guide_timeline.py`): an absolute frame resolved to its physical group and
+Core's index inside it. Its node is no longer registered, it takes one image,
+and Tail Drop refuses it.
+
+`v3/keyframes.py` keeps that arithmetic and adds the rest: a chained bundle,
+the checks against the run before anything is encoded, one encode per image,
+and a hand-out per physical group. `v2/sequence.py` asks for a group's images
+where it asks for the single guide's, in the ordinary loop and in the merged
+last pair, and again for the refine capture of a chunk Tail Drop cuts, which
+is rebuilt for the frames the chunk keeps.
+
+Why Tail Drop is allowed here: it samples 17 extra frames at a chunk's end.
+A keyframe is resolved against the kept frames and counted from the start, so
+the index is the same in the longer sample and is never a cut frame. The
+tests compare the capture with and without Tail Drop.
+
+What this does not show is the picture: how closely H3 lands on a still deep
+in a continued chunk, and how abrupt the arrival is, need a GPU.
+
 ## 2026-12-29 — Generated Reference
 
 A long run drifts because every chunk continues from the one before it

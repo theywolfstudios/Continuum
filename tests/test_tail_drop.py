@@ -332,7 +332,7 @@ def test_sampler_input_is_appended_last_and_only_on_v39():
     assert "tail_drop" not in old["optional"] and "tail_drop" not in old["required"]
     assert new["required"] == old["required"]
     # Re-anchor, then Generated Reference, were appended after the Tail Drop input.
-    assert list(new["optional"])[-3:] == ["tail_drop", "re_anchor", "generated_reference"]
+    assert list(new["optional"])[-4:] == ["tail_drop", "re_anchor", "generated_reference", "keyframes"]
     assert new["optional"]["tail_drop"][0] == TAIL_DROP_TYPE
 
 
